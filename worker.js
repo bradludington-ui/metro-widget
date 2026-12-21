@@ -3,19 +3,40 @@
 
 import { scheduledDepartures, scheduleDiagnose } from "./schedule.js";
 import { rideMinutes, forecast, incidents, opmStatus } from "./extras.js";
+import { network, station as findStation } from "./stations.js";
 
 // WMATA's old shared demo key no longer works, so without a WMATA_KEY
 // secret there is nothing to call with. Say so plainly.
 const NO_KEY = "No WMATA key set. Add your key as the WMATA_KEY secret in " +
   "Cloudflare (Workers & Pages → metro-widget → Settings → Variables and Secrets).";
-// The stations the board actually reads from: Franconia-Springfield (AM) and
-// Crystal City (PM). Anything else is refused rather than proxied.
-const ALLOWED = new Set(["J03", "C09"]);
+// Any real Metrorail station is allowed, from WMATA's own station list.
+// A made-up code is refused (400) before anything is proxied or downloaded;
+// if the list itself can't be loaded, that's said instead (`failStatus`).
+// Returns an error Response, or the stations when they're all real.
+async function checkStations(env, codes, failStatus) {
+  try {
+    const found = [];
+    for (const c of codes) {
+      const st = await findStation(env, c);
+      if (!st) return { error: json({ error: "unknown station " + (c || "(none)") }, 400) };
+      found.push(st);
+    }
+    return { found };
+  } catch (e) {
+    return { error: json({ error: "Couldn't load WMATA's station list: " + String(e && e.message || e) }, failStatus) };
+  }
+}
+const param = (url, name, d = "") => (url.searchParams.get(name) || d).toUpperCase();
 
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
 
+    if (url.pathname === "/api/stations") {
+      if (!env.WMATA_KEY) return json({ error: NO_KEY, noKey: true }, 200);
+      try { return json(await network(env), 200, 3600); }
+      catch (e) { return json({ error: String(e && e.message || e) }, 200); }
+    }
     if (url.pathname === "/api/trains") {
       return trains(url, env);
     }
@@ -25,9 +46,10 @@ export default {
     if (url.pathname === "/api/schedule/debug") {
       // Same station check as the other routes: every new station code means
       // a full GTFS download and a KV write, so only the known ones are allowed.
-      const station = (url.searchParams.get("station") || "C09").toUpperCase();
-      if (!ALLOWED.has(station)) return json({ error: "station not allowed" }, 400);
+      const station = param(url, "station", "C09");
       if (!env.WMATA_KEY) return json({ error: NO_KEY, noKey: true }, 200);
+      const chk = await checkStations(env, [station], 200);
+      if (chk.error) return chk.error;
       try { return json(await scheduleDiagnose(env, station), 200); }
       catch (e) { return json({ error: String(e && e.message || e), needsOwnKey: !!e.needsOwnKey }, 200); }
     }
@@ -35,7 +57,7 @@ export default {
       return ride(url, env);
     }
     if (url.pathname === "/api/weather") {
-      return weather(url);
+      return weather(url, env);
     }
     if (url.pathname === "/api/incidents") {
       return disruptions(url, env);
@@ -50,10 +72,10 @@ export default {
 };
 
 async function trains(url, env) {
-  const station = (url.searchParams.get("station") || "C09").toUpperCase();
-  if (!ALLOWED.has(station)) return json({ error: "station not allowed" }, 400);
-
+  const station = param(url, "station", "C09");
   if (!env.WMATA_KEY) return json({ error: NO_KEY, noKey: true }, 503);
+  const chk = await checkStations(env, [station], 502);
+  if (chk.error) return chk.error;
   const key = env.WMATA_KEY;
 
   try {
@@ -84,15 +106,17 @@ async function trains(url, env) {
 // Timetable beyond the live prediction horizon. Kept on its own endpoint so
 // a GTFS failure can never take the live board down with it.
 async function schedule(url, env) {
-  const station = (url.searchParams.get("station") || "C09").toUpperCase();
-  if (!ALLOWED.has(station)) return json({ error: "station not allowed" }, 400);
+  const station = param(url, "station", "C09");
+  const to = param(url, "to");
   const line = url.searchParams.get("line") || "";
   const headsign = url.searchParams.get("headsign") || "";
   const horizonMin = Math.min(180, Math.max(10, +url.searchParams.get("horizon") || 90));
   if (!env.WMATA_KEY) return json({ error: NO_KEY, noKey: true }, 200);
+  const chk = await checkStations(env, to ? [station, to] : [station], 200);
+  if (chk.error) return chk.error;
 
   try {
-    return json(await scheduledDepartures({ env, station, line, headsign, horizonMin }), 200);
+    return json(await scheduledDepartures({ env, station, to: to || undefined, line, headsign, horizonMin }), 200);
   } catch (e) {
     return json({ error: String(e && e.message || e), needsOwnKey: !!e.needsOwnKey }, 200);
   }
@@ -100,19 +124,23 @@ async function schedule(url, env) {
 
 // Scheduled ride time between the board's two stations, for arrival times.
 async function ride(url, env) {
-  const from = (url.searchParams.get("from") || "").toUpperCase();
-  const to = (url.searchParams.get("to") || "").toUpperCase();
-  if (!ALLOWED.has(from) || !ALLOWED.has(to) || from === to) return json({ error: "station not allowed" }, 400);
+  const from = param(url, "from"), to = param(url, "to");
   if (!env.WMATA_KEY) return json({ error: NO_KEY, noKey: true }, 200);
+  if (from === to) return json({ error: "pick two different stations" }, 400);
+  const chk = await checkStations(env, [from, to], 200);
+  if (chk.error) return chk.error;
   try { return json({ from, to, minutes: await rideMinutes(env, from, to) }, 200); }
   catch (e) { return json({ error: String(e && e.message || e) }, 200); }
 }
 
-// Today's weather where the board's train leaves from. Open-Meteo needs no key.
-async function weather(url) {
-  const station = (url.searchParams.get("station") || "").toUpperCase();
-  if (!ALLOWED.has(station)) return json({ error: "station not allowed" }, 400);
-  try { return json(await forecast(station), 200); }
+// Today's weather at a station. Open-Meteo needs no key; the station's
+// location comes from WMATA's station list, which does.
+async function weather(url, env) {
+  const station = param(url, "station");
+  if (!env.WMATA_KEY) return json({ error: NO_KEY, noKey: true }, 200);
+  const chk = await checkStations(env, [station], 200);
+  if (chk.error) return chk.error;
+  try { return json(await forecast(station, chk.found[0]), 200); }
   catch (e) { return json({ error: String(e && e.message || e) }, 200); }
 }
 
@@ -126,12 +154,12 @@ async function disruptions(url, env) {
   catch (e) { return json({ error: String(e && e.message || e) }, 200); }
 }
 
-function json(body, status) {
+function json(body, status, maxAge = 15) {
   return new Response(JSON.stringify(body), {
     status,
     headers: {
       "content-type": "application/json",
-      "cache-control": "public, max-age=15",
+      "cache-control": "public, max-age=" + maxAge,
     },
   });
 }

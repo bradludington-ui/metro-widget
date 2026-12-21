@@ -2,7 +2,7 @@
 // Open-Meteo faked in the shapes their documentation gives.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { fakeKV, mockFetch, fresh } from "./helpers.mjs";
+import { fakeKV, mockFetch, fresh, withNetwork } from "./helpers.mjs";
 
 const ASSETS = { fetch: async () => new Response("asset", { status: 404 }) };
 const call = async (worker, path, env) => {
@@ -52,10 +52,10 @@ test("ride: cached in memory, then in KV across a restart; failures aren't cache
   assert.equal(calls.length, 2, "a restart reads KV, not WMATA");
 });
 
-test("ride route: only the board's two stations, and needs a key", async t => {
-  mockFetch(t, () => wmataRide(19));
+test("ride route: real stations only, and needs a key", async t => {
+  mockFetch(t, withNetwork(() => wmataRide(19)));
   const worker = (await import("../worker.js")).default;
-  assert.equal((await call(worker, "/api/ride?from=J03&to=G05", { WMATA_KEY: "k" })).status, 400);
+  assert.equal((await call(worker, "/api/ride?from=J03&to=Z99", { WMATA_KEY: "k" })).status, 400);
   assert.equal((await call(worker, "/api/ride?from=J03&to=J03", { WMATA_KEY: "k" })).status, 400);
   assert.equal((await call(worker, "/api/ride?from=J03&to=C09", {})).body.noKey, true);
   const ok = await call(worker, "/api/ride?from=c09&to=j03", { WMATA_KEY: "k" });
@@ -65,7 +65,7 @@ test("ride route: only the board's two stations, and needs a key", async t => {
 test("weather: today's range and the coming hours, in plain words", async t => {
   const calls = mockFetch(t, () => openMeteo());
   const { extras } = await freshWorker();
-  const w = await extras.forecast("J03");
+  const w = await extras.forecast("J03", { name: "Franconia-Springfield", lat: 38.7663, lon: -77.168 });
   assert.equal(w.place, "Franconia");
   assert.deepEqual(w.today, { hi: 54, lo: 38, rain: 60, summary: "Light rain" });
   assert.ok(w.hours.length > 0 && w.hours.length <= 18);
@@ -76,15 +76,17 @@ test("weather: today's range and the coming hours, in plain words", async t => {
   assert.equal(u.hostname, "api.open-meteo.com");
   assert.equal(u.searchParams.get("temperature_unit"), "fahrenheit");
   assert.equal(u.searchParams.get("latitude"), "38.7663");
-  await extras.forecast("J03");
+  await extras.forecast("J03", { name: "Franconia-Springfield", lat: 38.7663, lon: -77.168 });
   assert.equal(calls.length, 1, "cached for 30 minutes");
 });
 
-test("weather route: known stations only; errors are reported, not thrown", async t => {
-  mockFetch(t, () => new Response("nope", { status: 500 }));
-  const worker = (await import("../worker.js")).default;
-  assert.equal((await call(worker, "/api/weather?station=A01", {})).status, 400);
-  const r = await call(worker, "/api/weather?station=C09", {});
+test("weather route: real stations only, placed from the station list; errors reported", async t => {
+  const calls = mockFetch(t, withNetwork(() => new Response("nope", { status: 500 })));
+  const worker = (await fresh("../worker.js")).default;
+  assert.equal((await call(worker, "/api/weather?station=Z99", { WMATA_KEY: "k" })).status, 400);
+  const r = await call(worker, "/api/weather?station=C09", { WMATA_KEY: "k" });
+  const om = new URL(calls.find(c => c.url.includes("open-meteo")).url);
+  assert.equal(om.searchParams.get("latitude"), "38.8579");
   assert.equal(r.status, 200);
   assert.match(r.body.error, /Open-Meteo returned 500/);
 });

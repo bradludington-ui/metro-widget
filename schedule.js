@@ -294,13 +294,19 @@ function servicesOn(sched, parts) {
 }
 
 /**
- * Scheduled departures from one station, filtered by line and by the
- * headsign that establishes direction.
+ * Scheduled departures from one station on one line. Direction comes from
+ * `to`: only trips that stop there after leaving `station` are kept, which
+ * also drops trains that turn back short of it. (Older boards sent a
+ * `headsign` instead; that still works.)
  */
-export async function scheduledDepartures({ env, station, line, headsign,
+export async function scheduledDepartures({ env, station, to, line, headsign,
                                             now = Date.now(), horizonMin = 90, limit = 20 }) {
-  const sched = await loadRailSchedule(env, [station]);
-  const wantLine = norm(line), wantHead = norm(headsign);
+  const sched = await loadRailSchedule(env, to && to !== station ? [station, to] : [station]);
+  const wantLine = norm(line), wantHead = to ? "" : norm(headsign);
+  // When each trip reaches the destination, so a trip can be checked for
+  // stopping there later than it leaves the start.
+  const reaches = new Map();
+  if (to && to !== station) for (const r of sched.byStation[to] || []) reaches.set(r.trip, r.dep);
   const out = [];
 
   // GTFS times run past 24:00 for late trains (24:30 is 00:30 the next
@@ -323,6 +329,10 @@ export async function scheduledDepartures({ env, station, line, headsign,
       if (wantHead) {
         const h = norm(t.headsign);
         if (!h || (h.indexOf(wantHead) === -1 && wantHead.indexOf(h) === -1)) continue;
+      }
+      if (to && to !== station) {
+        const at = reaches.get(row.trip);
+        if (at == null || at <= row.dep) continue;
       }
       const epoch = midnight + row.dep * 1000;
       if (epoch < now) continue;

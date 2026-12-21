@@ -1,16 +1,28 @@
-# Next Train — Blue Line commute board
+# Next Train — a Metrorail commute board
 
-A small desk widget that watches WMATA's real-time Blue Line predictions and shows the next
-train, when it gets you to your stop, any Blue Line disruptions, the federal operating status,
-and the weather for the ride.
+A small board that watches WMATA's real-time predictions for your own commute and shows the
+next train, when it gets you to your stop, any disruptions on your line, the federal
+operating status, and the weather for the ride.
 
-It covers both directions of the day, picked by the clock:
+### Your commute
 
-| Button | Board at | Watching for | Shown by default |
-|---|---|---|---|
-| **AM** | Franconia-Springfield (`J03`) | Blue Line to Downtown Largo (`G05`) | midnight – 11:59 AM |
-| **PM** | Crystal City (`C09`) | Blue Line to Franconia-Springfield (`J03`) | noon – 11:59 PM |
+The first time someone opens the board it asks for their commute: a **line**, then the
+station they start from and the one they get off at in the **morning**, and the same for
+the **evening** (by default, the morning trip in reverse). That's kept on their own phone
+or computer — there are no accounts, and nothing about anyone is stored on the server — so
+sharing the board is just sharing the link. Each person only ever sees their own two
+trips. ⚙ → **Change my stations** brings the setup back.
 
+Anyone who used the board before stations could be picked keeps the original commute,
+Franconia-Springfield → Crystal City on the Blue Line, without seeing the setup.
+
+A train counts if it runs from your start to your stop and goes at least as far as your
+stop, so trains turning back early and trains going the other way are left off. Any line
+that makes the trip counts: from Rosslyn to Metro Center, Orange and Silver trains are
+shown alongside Blue, each with its own coloured pill. Transfers aren't covered — both
+stations of a trip must be on the line you pick.
+
+The board shows the morning trip until 11:59 AM and the evening trip from noon.
 Tap **AM** or **PM** in the footer to check the other direction — useful for a late start
 or an early departure. Your pick holds until the next noon or midnight, then the board goes
 back to following the clock, so a board left open all day still flips to PM at noon.
@@ -28,15 +40,14 @@ control — Small / Normal / Large / Extra large — that scales the card and th
 
 ### Arrival times
 
-You ride Franconia-Springfield → Crystal City in the morning and back in the evening, so
-each train also shows when it gets you there: the card says "Arrives Crystal City about
-8:39 AM", and each row reads "8:20 → 8:39 AM". It's the departure plus WMATA's scheduled
-ride time between the two stations (`/api/ride`, cached for a week), so a delay en route
-can make it a few minutes late. Where you get off is `off` in `LEGS` in `index.html`.
+Each train also shows when it gets you to your stop: the card says, for example, "Arrives
+Crystal City about 8:39 AM", and each row reads "8:20 → 8:39 AM". It's the departure plus
+WMATA's scheduled ride time between your two stations (`/api/ride`, cached for a week), so
+a delay en route can make it a few minutes late.
 
 ### Disruptions
 
-When WMATA reports a Blue Line incident — a delay, single tracking, a station closure — an
+When WMATA reports an incident on your line — a delay, single tracking, a station closure — an
 amber banner appears above the card with WMATA's own description and when it was last
 updated, one line per incident. It's checked every two minutes while the board is in view
 (`/api/incidents`, which reads WMATA's rail incidents and keeps the full list for a
@@ -54,11 +65,11 @@ minutes while the board is in view; an answer over two hours old isn't shown.
 ### Weather
 
 A strip under the card shows the forecast for the hour your train leaves — temperature,
-conditions and chance of rain — plus today's high and low, for where you're starting
-from (Franconia in the morning, Crystal City in the evening).
+conditions and chance of rain — plus today's high and low, for the station you're starting
+from.
 
-In the morning it also checks Crystal City between 3 and 8 PM, the window for the ride
-home. If rain or snow is 40% likely or more it adds a line such as "Rain likely around 5 PM
+In the morning it also checks the station your evening trip starts from between 3 and 8 PM,
+the window for the ride home. If rain or snow is 40% likely or more it adds a line such as "Rain likely around 5 PM
 going home (70%) — bring an umbrella" ("possible" from 40%, "likely" from 60%). It comes from
 [Open-Meteo](https://open-meteo.com/), which is free and needs no key or account, through
 `/api/weather` (cached for 30 minutes). If it can't be reached, the strip just doesn't
@@ -228,8 +239,8 @@ The free [Microsoft PowerToys](https://github.com/microsoft/PowerToys) "Always o
 
 ## 4. Using it
 
-- It starts on its own. Open the page (or launch the installed app) and it begins watching
-  trains — there's no Start button.
+- After the one-time setup it starts on its own. Open the page (or launch the installed app)
+  and it begins watching trains.
 - It tracks trains whenever it's open — mornings show **AM**, afternoons and evenings show
   **PM**. Close it when you don't need it.
 - "Keep screen awake" in ⚙ holds a phone's or tablet's screen on while the board is open.
@@ -263,10 +274,11 @@ status line tells you whether it's a rate limit or a dead connection.
 | File | Purpose |
 |---|---|
 | `index.html` | The entire widget — UI and logic, no dependencies |
-| `worker.js` | Worker entry point: WMATA proxy (`/api/trains`, `/api/schedule`) |
+| `worker.js` | Worker entry point: WMATA proxy (`/api/trains`, `/api/schedule`, `/api/stations`, ...) |
+| `stations.js` | WMATA's station list — each line's stations in order, with locations (`/api/stations`), kept for a week |
 | `tests/` | Automated tests (`node --test`) |
 | `schedule.js` | WMATA's published timetable (`/api/schedule`), which fills the board past the live prediction horizon |
-| `extras.js` | Ride time between your stations (`/api/ride`), the weather (`/api/weather`), Blue Line incidents (`/api/incidents`) and OPM's operating status (`/api/opm`) |
+| `extras.js` | Ride time between your stations (`/api/ride`), the weather (`/api/weather`), incidents on a line (`/api/incidents`) and OPM's operating status (`/api/opm`) |
 | `manifest.webmanifest` | Makes it installable as a taskbar app |
 | `sw.js` | Service worker; required for installability, never caches train data |
 | `icon-192.png`, `icon-512.png` | App icons |
@@ -280,28 +292,23 @@ node --test
 Runs everything in `tests/` with Node's built-in test runner (Node 22 or newer, nothing
 to install). They exercise the Worker and the timetable code against a fake WMATA and a
 small WMATA-shaped GTFS file built on the fly: every route answers with and without a key,
-WMATA failures are explained, the board's "Downtown Largo" and "BL" match the feed's
-"Largo" and "B", the timetable is fetched past Cloudflare's shared cache and stored per key.
+WMATA failures are explained, made-up station codes are refused, the station list is built
+in line order and cached, the timetable keeps only trips that reach your stop, and it is
+fetched past Cloudflare's shared cache and stored per key.
 
 GitHub runs the same command on every pull request and push to `main`
 (`.github/workflows/test.yml`), alongside Cloudflare's build check. The board's own page
 logic (AM/PM switching, rendering) isn't covered — that needs a browser.
 
-## Changing stations
+## Stations and the server
 
-Both legs are defined at the top of the script in `index.html`:
+Every route that takes a station checks it against WMATA's station list (`stations.js`),
+so a made-up code is refused before anything is proxied or downloaded. The list is built
+from WMATA's `jLines`, `jStations` and one `jPath` per line — eight calls — and kept for a
+week in memory and in the `TIMETABLE` KV namespace. The timetable is indexed per pair of
+stations and kept for 12 hours, so each distinct commute costs one GTFS download about
+twice a day.
 
-```js
-const LEGS = {
-  am: { from:"J03", fromName:"Franconia-Spfld", toCode:"G05", toName:"Downtown Largo", ... },
-  pm: { from:"C09", fromName:"Crystal City",    toCode:"J03", toName:"Franconia-Spfld", ... }
-};
-```
-
-`from` is the station whose board you're reading; `toCode` is the destination you're
-filtering for, which is what establishes direction.
-
-Add any new `from` code to the `ALLOWED` set in `worker.js` as well, or the proxy will
-reject it. Destination codes don't need to be listed — only origins are queried.
-
-Full code list: `https://api.wmata.com/Rail.svc/json/jStations?api_key=YOUR_KEY`
+Everyone using the board shares your WMATA key. Each open board makes a call every 20–40
+seconds and none while hidden, and people watching the same station share answers, so a
+few minutes a day per person leaves plenty of room under WMATA's 50,000 calls a day.

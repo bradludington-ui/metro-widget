@@ -45,11 +45,6 @@ export async function rideMinutes(env, from, to) {
 
 /* -------------------------- Weather -------------------------- */
 
-// Where each board starts from: Franconia-Springfield and Crystal City.
-const PLACES = {
-  J03: { name: "Franconia", lat: 38.7663, lon: -77.1680 },
-  C09: { name: "Crystal City", lat: 38.8579, lon: -77.0511 },
-};
 const WX_TTL_MS = 30 * 60000;
 const WX_MEM = new Map();
 
@@ -78,13 +73,13 @@ function describe(code) {
 }
 
 /**
- * Today's forecast for a station, from Open-Meteo (free, no key):
+ * Today's forecast at a station, from Open-Meteo (free, no key). `place` is
+ * { name, lat, lon }, from the station list. Returns:
  * { place, today: { hi, lo, rain, summary }, hours: [{ at, temp, rain, summary }] }
  * `at` is epoch ms; temperatures in °F; `rain` is chance of precipitation in %.
  */
-export async function forecast(station) {
-  const place = PLACES[station];
-  if (!place) throw new Error("no forecast location for " + station);
+export async function forecast(station, place) {
+  if (!place || !Number.isFinite(place.lat) || !Number.isFinite(place.lon)) throw new Error("no forecast location for " + station);
   const hit = WX_MEM.get(station);
   if (hit && Date.now() - hit.at < WX_TTL_MS) return hit.data;
 
@@ -102,7 +97,7 @@ export async function forecast(station) {
   const round = v => (v == null || !Number.isFinite(Number(v)) ? null : Math.round(Number(v)));
 
   const data = {
-    place: place.name,
+    place: String(place.name).split(/\s*[-\/]\s*/)[0],
     today: {
       hi: round((d.temperature_2m_max || [])[0]),
       lo: round((d.temperature_2m_min || [])[0]),

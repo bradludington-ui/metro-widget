@@ -106,25 +106,33 @@
   .clock{font-size:13px;font-weight:600;color:var(--muted);font-variant-numeric:tabular-nums;white-space:nowrap}
   .iconbtn{width:48px;padding:0;display:flex;align-items:center;justify-content:center}
 
-  #settings{position:absolute;inset:0;background:var(--bg);z-index:5;padding:18px 16px;overflow:auto;display:none}
-  #settings.open{display:block}
-  #settings h2{font-size:17px;font-weight:700;margin-bottom:6px}
-  #settings h3{font-size:13px;font-weight:700;margin:18px 0 6px}
-  #settings h3 span{display:block;font-weight:400;color:var(--muted);font-size:12px;margin-top:1px}
+  .panel{position:absolute;inset:0;background:var(--bg);z-index:5;padding:18px 16px;overflow:auto;display:none}
+  .panel.open{display:block}
+  #setup{z-index:6}
+  .panel h2{font-size:17px;font-weight:700;margin-bottom:6px}
+  .panel h3{font-size:13px;font-weight:700;margin:18px 0 6px}
+  .lines{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
+  .lines button{min-height:44px;border:3px solid transparent}
+  .lines button[aria-pressed=true]{border-color:var(--text)}
+  .field select.wide{width:auto;max-width:64%;min-width:0;text-align:left}
+  .panel .err{color:var(--bad);margin-top:8px}
+  .panel .err:empty{display:none}
+  .btnrow{display:flex;gap:8px;margin-top:12px}
+  .btnrow button{flex:1}
   .field{display:flex;align-items:center;gap:10px;padding:8px 12px;background:var(--surface);border-radius:12px;margin-bottom:6px;min-height:48px}
   .field label{flex:1;font-size:14px}
   .field input[type=number],.field select{width:84px;background:var(--bg);color:var(--text);
     border:1px solid var(--line);border-radius:8px;padding:7px 8px;font:600 14px/1 inherit;font-family:inherit;text-align:right}
   .field input[type=checkbox]{width:20px;height:20px;accent-color:var(--calm)}
   .hint{font-size:13px;color:var(--muted);line-height:1.5}
-  #closeGear{width:100%;margin-top:12px}
+  #closeGear,#changeTrip{width:100%;margin-top:12px}
 </style>
 </head>
 <body>
 <div id="app">
   <header>
     <div class="where">
-      <span class="dir" id="dir">Blue Line</span>
+      <span class="dir" id="dir">Next Train</span>
       <b id="route">—</b>
     </div>
     <div class="chip"><span class="dot" id="dot" aria-hidden="true"></span><span id="statusline">Starting…</span></div>
@@ -163,7 +171,7 @@
     </button>
   </footer>
 
-  <div id="settings">
+  <div id="settings" class="panel">
     <h2>Settings</h2>
     <div class="field"><label for="awake">Keep screen awake while running</label><input type="checkbox" id="awake"></div>
     <div class="field"><label for="tsize">Text size</label>
@@ -173,36 +181,94 @@
       </select></div>
     <div class="field"><label for="look">Show trains up to (min ahead)</label><input type="number" id="look" min="10" max="120"></div>
     <div class="field"><label for="poll">Fastest refresh (sec)</label><input type="number" id="poll" min="10" max="120"></div>
+    <div class="field"><label for="opmOn">Show federal operating status (OPM)</label><input type="checkbox" id="opmOn"></div>
+    <button id="changeTrip">Change my stations</button>
     <button class="primary" id="closeGear">Save and close</button>
     <p class="hint" style="margin-top:14px">Arrival times use WMATA's scheduled ride time, so delays can shift them. Weather data by <a href="https://open-meteo.com/" target="_blank" rel="noopener" style="color:inherit">Open-Meteo.com</a>.</p>
+  </div>
+
+  <div id="setup" class="panel" role="dialog" aria-labelledby="setupTitle">
+    <h2 id="setupTitle">Your commute</h2>
+    <p class="hint">Pick your line, then where you start and finish each way. It's saved on this device only, and you can change it any time in ⚙.</p>
+    <h3>Line</h3>
+    <div class="lines" id="setupLines" role="group" aria-label="Line"></div>
+    <h3>Morning</h3>
+    <div class="field"><label for="amFrom">From</label><select class="wide" id="amFrom"></select></div>
+    <div class="field"><label for="amTo">To</label><select class="wide" id="amTo"></select></div>
+    <h3>Evening</h3>
+    <div class="field"><label for="pmSame">The morning trip in reverse</label><input type="checkbox" id="pmSame"></div>
+    <div id="pmPick" hidden>
+      <div class="field"><label for="pmFrom">From</label><select class="wide" id="pmFrom"></select></div>
+      <div class="field"><label for="pmTo">To</label><select class="wide" id="pmTo"></select></div>
+    </div>
+    <p class="hint err" id="setupErr" role="alert"></p>
+    <div class="btnrow">
+      <button id="setupCancel">Cancel</button>
+      <button class="primary" id="setupSave">Start</button>
+    </div>
   </div>
 </div>
 
 <script>
 /* ------------------------------------------------------------------ *
- * The two legs of the commute.
- * Both ride the Blue Line; they just point in opposite directions.
+ * The commute: one line, a morning trip and an evening trip, picked on the
+ * setup screen and kept on this device. LEGS is built from that and from
+ * WMATA's station list (each line's stations in order, from /api/stations).
  * ------------------------------------------------------------------ */
-const LEGS = {
-  am: { id:"am",
-        from:"J03", fromName:"Franconia-Spfld",
-        toCode:"G05", toName:"Downtown Largo",
-        route:"Franconia → Largo",
-        off:"C09", offName:"Crystal City",
-        line:"BL",
-        headsign:"Downtown Largo",
-        },
-  pm: { id:"pm",
-        from:"C09", fromName:"Crystal City",
-        toCode:"J03", toName:"Franconia-Spfld",
-        route:"Crystal City → Franconia",
-        off:"J03", offName:"Franconia",
-        line:"BL",
-        headsign:"Franconia-Springfield",
-        }
-};
+const TRIP_KEY = "metro-widget-trip", NET_KEY = "metro-widget-net", SEEN_KEY = "metro-widget-setup-seen";
+// The board's original commute: Franconia-Springfield to Crystal City.
+const DEFAULT_TRIP = { line:"BL", am:{ from:"J03", to:"C09" }, pm:{ from:"C09", to:"J03" } };
+// Line colours for the pills, with a text colour that reads on each.
+const LINE_COLORS = { RD:["#BF0D3E","#FFFFFF"], OR:["#ED8B00","#10151C"], SV:["#A2A4A1","#10151C"],
+                      BL:["#0076A8","#FFFFFF"], YL:["#FFD100","#10151C"], GR:["#00873E","#FFFFFF"] };
+const CODE_RE = /^[A-Z]\d\d$/;
+let TRIP = null, NET = null;
+let LEGS = { am:null, pm:null };
 
-const DEFAULTS = { poll:20, keepAwake:true, lookAhead:60, textSize:1 };
+function loadTrip(){
+  let t = null;
+  try{ t = JSON.parse(localStorage.getItem(TRIP_KEY)); }catch(e){}
+  const okLeg = l => l && CODE_RE.test(l.from) && CODE_RE.test(l.to) && l.from !== l.to;
+  if(t && /^[A-Z]{2}$/.test(t.line) && okLeg(t.am) && okLeg(t.pm)) return t;
+  // Someone who used the board before stations could be picked: keep their
+  // original commute rather than greet them with a setup screen.
+  let before = false;
+  try{ before = !!localStorage.getItem("metro-widget-cfg") ||
+    (!!(navigator.serviceWorker && navigator.serviceWorker.controller) && !localStorage.getItem(SEEN_KEY)); }catch(e){}
+  return before ? JSON.parse(JSON.stringify(DEFAULT_TRIP)) : null;
+}
+function saveTrip(){ try{ localStorage.setItem(TRIP_KEY, JSON.stringify(TRIP)); }catch(e){} }
+function loadNetCache(){
+  try{ const n = JSON.parse(localStorage.getItem(NET_KEY)); if(n && Array.isArray(n.lines)) return n; }catch(e){}
+  return null;
+}
+const lineOf = code => NET && NET.lines.find(l => l.code === code);
+const lineName = code => (lineOf(code) || {}).name || code;
+const stationName = code => { for(const l of (NET ? NET.lines : [])) for(const st of l.stations) if(st.code === code) return st.name; return code; };
+// "Franconia-Springfield" -> "Franconia", for the header.
+const shortName = n => String(n).split(/\s*[-\/]\s*/)[0];
+function pillStyle(code){ const c = LINE_COLORS[code] || ["var(--pill)","#FFFFFF"]; return "background:" + c[0] + ";color:" + c[1]; }
+
+// Both legs from the trip and the station list; false if either doesn't fit
+// the line (a station closed or renamed), which sends the rider to setup.
+function buildLegs(){
+  const line = TRIP && lineOf(TRIP.line);
+  if(!line) return false;
+  const codes = line.stations.map(st => st.code);
+  const make = (id, t) => {
+    const iFrom = codes.indexOf(t.from), iTo = codes.indexOf(t.to);
+    if(iFrom < 0 || iTo < 0 || iFrom === iTo) return null;
+    const fromName = stationName(t.from), offName = stationName(t.to);
+    return { id, line: TRIP.line, from: t.from, fromName, off: t.to, offName,
+             route: shortName(fromName) + " → " + shortName(offName) };
+  };
+  const am = make("am", TRIP.am), pm = make("pm", TRIP.pm);
+  if(!am || !pm) return false;
+  LEGS = { am, pm };
+  return true;
+}
+
+const DEFAULTS = { poll:20, keepAwake:true, lookAhead:60, textSize:1, opm:true };
 let CFG = { ...DEFAULTS };
 const KEY = "metro-widget-cfg";
 // Only the settings this version knows are read back; anything an older
@@ -216,6 +282,7 @@ function loadCfg(){
     return v == null || !isFinite(n) ? d : Math.min(hi, Math.max(lo, Math.round(n)));
   };
   if(typeof saved.keepAwake === "boolean") CFG.keepAwake = saved.keepAwake;
+  if(typeof saved.opm === "boolean") CFG.opm = saved.opm;
   CFG.poll      = fit(saved.poll,     10, 120, DEFAULTS.poll);
   CFG.lookAhead = fit(saved.lookAhead, 10, 120, DEFAULTS.lookAhead);
   if([0.9, 1, 1.15, 1.3].includes(saved.textSize)) CFG.textSize = saved.textSize;
@@ -235,6 +302,7 @@ const S = {
   overrideHalf:"",
   legId:null,         // leg currently displayed
   legGen:0,           // bumped on every leg change; replies for an older leg are dropped
+  started:false,      // true once there's a trip and a station list to run on
   ride:{},            // leg id -> scheduled ride time in minutes, for arrival times
   rideTried:{},       // leg id -> when we last asked
   wx:{},              // station -> { data, at } from /api/weather
@@ -269,7 +337,7 @@ function dropScreen(){
   S.wake = null;
 }
 document.addEventListener("visibilitychange", ()=>{
-  if(document.visibilityState !== "visible") return;
+  if(document.visibilityState !== "visible" || !S.started) return;
   holdScreen();
   // Catch up on anything missed while polling was paused.
   if(Date.now() - S.lastFetch > 15000 && Date.now() >= S.nextTry){
@@ -363,8 +431,9 @@ async function fetchSchedule(){
   const leg = L(), gen = S.legGen;
   S.schedAt = Date.now();          // one request at a time, not one per second while it loads
   try{
-    const r = await fetch(API_SCHED + "?station=" + leg.from + "&line=" + encodeURIComponent(leg.line) +
-      "&headsign=" + encodeURIComponent(leg.headsign) + "&horizon=" + CFG.lookAhead, {cache:"no-store"});
+    // Trips that stop at your start and then at your stop, on any line.
+    const r = await fetch(API_SCHED + "?station=" + leg.from + "&to=" + leg.off +
+      "&horizon=" + CFG.lookAhead, {cache:"no-store"});
     const j = await r.json();
     if(gen !== S.legGen) return;     // the other direction's timetable — drop it
     if(j.error){ S.schedErr = j.error; S.schedNeedsKey = !!j.needsOwnKey;
@@ -386,7 +455,7 @@ async function fetchRide(){
 }
 
 // Today's weather where this direction's train leaves from; every 30 minutes.
-// In the morning Crystal City's is fetched too, for the ride-home rain check.
+// In the morning the evening start's is fetched too, for the ride-home rain check.
 async function fetchWeather(station = L().from){
   S.wxTried[station] = Date.now();
   try{
@@ -399,31 +468,62 @@ async function fetchWeather(station = L().from){
 // unscheduled telework); every 15 minutes while the board is in view.
 async function fetchOpm(){
   S.opmTried = Date.now();
+  if(!CFG.opm) return;
   try{
     const j = await (await fetch("/api/opm", {cache:"no-store"})).json();
     if(!j.error && j.summary) S.opm = { data: j, at: Date.now() };
   }catch(e){}
 }
 
-// WMATA's current Blue Line incidents (delays, single tracking, closures);
-// every two minutes while the board is in view.
+// WMATA's current incidents on your line (delays, single tracking,
+// closures); every two minutes while the board is in view.
 async function fetchIncidents(){
   S.incTried = Date.now();
+  const line = TRIP.line;
   try{
-    const j = await (await fetch("/api/incidents?line=BL", {cache:"no-store"})).json();
-    if(Array.isArray(j.incidents)) S.inc = { list: j.incidents, at: Date.now() };
+    const j = await (await fetch("/api/incidents?line=" + line, {cache:"no-store"})).json();
+    if(Array.isArray(j.incidents) && TRIP.line === line) S.inc = { list: j.incidents, at: Date.now() };
   }catch(e){}
 }
 
+// WMATA's station list, for setup and for telling which way trains go.
+// Kept on this device and refreshed once a day.
+async function fetchNet(){
+  try{
+    const j = await (await fetch("/api/stations", {cache:"no-store"})).json();
+    if(Array.isArray(j.lines) && j.lines.length){
+      NET = { lines: j.lines, at: Date.now() };
+      try{ localStorage.setItem(NET_KEY, JSON.stringify(NET)); }catch(e){}
+      return "";
+    }
+    return j.error || "No stations came back.";
+  }catch(e){ return e.message; }
+}
+
+// A train is yours if its line runs from your start to your stop, in that
+// order, and it goes at least as far as your stop. So a train that turns
+// back early is left off, and so is one headed the other way. Any line that
+// makes the trip counts: from Rosslyn to Metro Center, Orange and Silver
+// trains take you there as well as Blue.
+function makesTrip(leg, t){
+  const line = lineOf(t.line);
+  if(!line) return false;
+  const codes = line.stations.map(st => st.code);
+  const i = codes.indexOf(leg.from), j = codes.indexOf(leg.off), d = codes.indexOf(t.destCode);
+  if(i < 0 || j < 0 || d < 0 || i === j) return false;
+  const dir = Math.sign(j - i);
+  return (d - j) * dir >= 0;
+}
 function relevant(){
   const leg = L(), cut = Date.now() - 90000;
-  const blue = S.trains.filter(t => t.epoch > cut && t.line === leg.line);
-  const exact = blue.filter(t => t.destCode === leg.toCode);
-  if(exact.length) return exact;
-  // Nothing matched the usual terminus — a short turn, say. Still Blue Line
-  // only, and still excluding anything headed the opposite way.
-  const opposite = leg.id === "pm" ? LEGS.am.toCode : LEGS.pm.toCode;
-  return blue.filter(t => t.destCode !== opposite);
+  return S.trains.filter(t => t.epoch > cut && makesTrip(leg, t));
+}
+// GTFS names lines differently ("B", "BLUE"); the board's pills use WMATA's codes.
+function gtfsLine(name, fallback){
+  const n = String(name || "").toUpperCase();
+  const m = { B:"BL", BLUE:"BL", R:"RD", RED:"RD", O:"OR", ORANGE:"OR", S:"SV", SILVER:"SV",
+              Y:"YL", YELLOW:"YL", G:"GR", GREEN:"GR" };
+  return LINE_COLORS[n] ? n : (m[n] || fallback);
 }
 
 
@@ -444,13 +544,14 @@ function setRows(html){ if(html !== rowsHtml){ $("rows").innerHTML = html; rowsH
 function render(){
   const now = new Date();
   $("clock").textContent = fmtClock(now);
+  if(!S.started) return;
   $("dot").className = "dot" + (S.feedOk===false ? " err" : " on");
 
   setLeg(activeLegId(now));
   paintLegPick();
   const leg = L();
   $("route").textContent = leg.route;
-  $("dir").textContent = (leg.id === "am" ? "Morning" : "Evening") + " · Blue Line";
+  $("dir").textContent = (leg.id === "am" ? "Morning" : "Evening") + " · " + lineName(leg.line) + " Line";
 
   // Everything inside the look-ahead window. WMATA only predicts trains it
   // is actively tracking, so this is usually the real constraint, not us.
@@ -462,7 +563,7 @@ function render(){
   const fill = S.sched
     .filter(d => d.epoch > liveFurthest + 90000 && d.epoch <= horizon)
     .filter(d => !live.some(t => Math.abs(t.epoch - d.epoch) < 150000))
-    .map(d => ({ line: leg.line, car:"", dest: d.headsign || leg.toName,
+    .map(d => ({ line: gtfsLine(d.line, leg.line), car:"", dest: d.headsign || leg.offName,
                  epoch: d.epoch, scheduled: true }));
   const all = live.concat(fill).sort((a,b)=>a.epoch-b.epoch);
   const list = all.filter(t => t.epoch <= horizon);
@@ -477,7 +578,7 @@ function render(){
       ? (S.rateLimited
           ? "WMATA rate limit hit. Retrying shortly."
           : "No feed. " + (S.errHint || "Check the network. Retrying on its own."))
-      : "No " + leg.line + " trains to " + leg.toName + " reported right now.";
+      : "No trains toward " + esc(leg.offName) + " reported right now.";
   } else {
     $("empty").style.display="none";
     setRows(list.map(t=>{
@@ -488,7 +589,7 @@ function render(){
       const note = t.scheduled ? "Scheduled" : (t.car && !arr ? "Live · " + t.car + " cars" : "Live");
       const when = arr ? fmtHM(new Date(t.epoch)) + " → " + fmtClock(new Date(arr)) : fmtClock(new Date(t.epoch));
       return '<div class="row' + (isT ? " target" : "") + (t.scheduled ? " sched" : "") + '">' +
-        '<span class="ln">' + esc(t.line) + '</span>' +
+        '<span class="ln" style="' + pillStyle(t.line) + '">' + esc(t.line) + '</span>' +
         '<div class="mid"><span class="dest">to ' + esc(t.dest) + '</span>' +
         '<span class="note">' + when + ' · ' + note + '</span></div>' +
         '<span class="min">' + mm + '</span></div>';
@@ -528,7 +629,7 @@ function render(){
   const [hm, ampm = ""] = fmtClock(new Date(target.epoch)).split(/\s+/);
   const away = Math.floor((target.epoch - Date.now())/60000);
   $("count").textContent = hm; $("countunit").textContent = ampm;
-  $("sub").textContent = "Blue Line to " + leg.toName + " · " +
+  $("sub").textContent = lineName(target.line) + " Line to " + target.dest + " · " +
     (away < 1 ? "arriving now" : away + " min away") + (target.scheduled ? " · scheduled" : "");
   // Arrival = departure + WMATA's scheduled ride time; delays can shift it.
   $("arrive").textContent = ride ? "Arrives " + leg.offName + " about " + fmtClock(new Date(target.epoch + ride*60000)) : "";
@@ -542,7 +643,7 @@ function paintAlerts(){
   const list = S.inc && Date.now() - S.inc.at < 600000 ? S.inc.list : [];
   // OPM only when it's anything other than a plain "Open", and only while the
   // answer is under two hours old.
-  const o = S.opm && Date.now() - S.opm.at < 2*3600000 && !S.opm.data.normal ? S.opm.data : null;
+  const o = CFG.opm && S.opm && Date.now() - S.opm.at < 2*3600000 && !S.opm.data.normal ? S.opm.data : null;
   const opmHtml = o ? "<p><b>OPM: " + esc(o.summary) + "</b>" +
     (o.message ? " " + esc(o.message) : "") +
     "<span>" + (o.appliesTo ? "Applies to " + esc(o.appliesTo) + " · " : "") +
@@ -572,8 +673,8 @@ function paintWeather(at){
   $("wxHome").textContent = L().id === "am" ? homeRain() : "";
 }
 
-// Morning only: rain or snow at Crystal City between 3 and 8 PM today, the
-// window for the ride home. Said only at 40% or more.
+// Morning only: rain or snow where the evening trip starts, between 3 and
+// 8 PM today, the window for the ride home. Said only at 40% or more.
 function homeRain(){
   const w = S.wx[LEGS.pm.from];
   if(!w || Date.now() - w.at > 3*3600000) return "";
@@ -604,7 +705,7 @@ function pollInterval(){
 }
 setInterval(render, 1000);
 setInterval(async ()=>{
-  if(document.hidden) return;
+  if(document.hidden || !S.started) return;
   if(Date.now() - S.schedAt > 600000) fetchSchedule();
   const legId = L().id, station = L().from;
   if(!S.ride[legId] && Date.now() - (S.rideTried[legId] || 0) > 60000) fetchRide();
@@ -619,7 +720,11 @@ setInterval(async ()=>{
 /* ---------- controls ---------- */
 // The board runs as soon as the page loads.
 function startBoard(){
+  S.started = true;
+  S.legId = null;                    // so setLeg starts afresh, also after the trip changes
+  S.ride = {}; S.rideTried = {}; S.inc = null;
   setLeg(activeLegId(new Date()));   // settle AM/PM first, so the first replies aren't dropped as stale
+  applyLineColor();
   holdScreen();
   fetchTrains(); fetchSchedule(); fetchRide(); fetchWeather(); fetchIncidents(); fetchOpm();
   if(L().id === "am") fetchWeather(LEGS.pm.from);
@@ -635,11 +740,13 @@ document.addEventListener("pointerdown", onFirstGesture, true);
 document.addEventListener("keydown", onFirstGesture, true);
 
 function paintLegPick(){
+  if(!S.started) return;
   const id = L().id;
   $("legAm").setAttribute("aria-pressed", id==="am");
   $("legPm").setAttribute("aria-pressed", id==="pm");
 }
 function chooseLeg(v){
+  if(!S.started) return;
   S.override = v; S.overrideHalf = halfKey(new Date());
   setLeg(v); paintLegPick(); render(); fetchTrains().then(render); fetchSchedule();
   if(!S.ride[v]) fetchRide();
@@ -652,6 +759,7 @@ function fillGear(){
   $("poll").value=CFG.poll;
   $("awake").checked=CFG.keepAwake; $("look").value=CFG.lookAhead;
   $("tsize").value=String(CFG.textSize);
+  $("opmOn").checked=CFG.opm;
   $("awake").disabled = !("wakeLock" in navigator);
 }
 $("gearBtn").onclick=()=>{ fillGear(); $("settings").classList.add("open"); };
@@ -668,14 +776,110 @@ $("closeGear").onclick=()=>{
   CFG.keepAwake=$("awake").checked;
   CFG.lookAhead = num("look", 10, 120, CFG.lookAhead);
   CFG.textSize=+$("tsize").value||1; applyScale();
+  CFG.opm=$("opmOn").checked; if(CFG.opm && !S.opm) fetchOpm();
   if(CFG.keepAwake) holdScreen(); else dropScreen();
   saveCfg(); $("settings").classList.remove("open");
   render();
 };
 
+/* ---------- setup: line and stations ---------- */
+let draft = null;          // the trip being edited on the setup screen
+// Fill a station menu with the line's stations in order, keeping `value`
+// when it's on the line and falling back to `fallback` when it isn't.
+function stationOptions(sel, fallback, value){
+  const line = lineOf(draft.line);
+  sel.innerHTML = line.stations.map(st =>
+    '<option value="' + esc(st.code) + '">' + esc(st.name) + '</option>').join("");
+  sel.value = line.stations.some(st => st.code === value) ? value : fallback;
+}
+function paintSetup(){
+  $("setupErr").textContent = "";
+  if(!NET){ $("setupLines").innerHTML = ""; $("setupErr").textContent = "Loading the station list…"; return; }
+  $("setupLines").innerHTML = NET.lines.map(l =>
+    '<button type="button" data-line="' + esc(l.code) + '" aria-pressed="' + (l.code === draft.line) + '" style="' +
+    pillStyle(l.code) + '">' + esc(l.name) + '</button>').join("");
+  const line = lineOf(draft.line) || NET.lines[0];
+  draft.line = line.code;
+  const first = line.stations[0].code, last = line.stations[line.stations.length - 1].code;
+  stationOptions($("amFrom"), first, draft.am.from);
+  stationOptions($("amTo"), last, draft.am.to);
+  stationOptions($("pmFrom"), last, draft.pm.from);
+  stationOptions($("pmTo"), first, draft.pm.to);
+  $("pmSame").checked = draft.pm.from === draft.am.to && draft.pm.to === draft.am.from;
+  $("pmPick").hidden = $("pmSame").checked;
+}
+function readSetup(){
+  draft.am = { from: $("amFrom").value, to: $("amTo").value };
+  draft.pm = $("pmSame").checked ? { from: draft.am.to, to: draft.am.from }
+                                 : { from: $("pmFrom").value, to: $("pmTo").value };
+}
+function openSetup(first){
+  try{ localStorage.setItem(SEEN_KEY, "1"); }catch(e){}
+  draft = JSON.parse(JSON.stringify(TRIP || DEFAULT_TRIP));
+  $("setupCancel").hidden = !!first;
+  $("setupSave").textContent = first ? "Start" : "Save";
+  paintSetup();
+  $("setup").classList.add("open");
+}
+$("setupLines").onclick = e => {
+  const b = e.target.closest("button[data-line]");
+  if(!b) return;
+  readSetup();
+  draft.line = b.dataset.line;
+  paintSetup();
+};
+$("pmSame").onchange = () => {
+  readSetup();
+  $("pmPick").hidden = $("pmSame").checked;
+  if(!$("pmSame").checked){ $("pmFrom").value = draft.am.to; $("pmTo").value = draft.am.from; }
+};
+$("setupCancel").onclick = () => $("setup").classList.remove("open");
+$("setupSave").onclick = () => {
+  if(!NET) return;
+  readSetup();
+  if(draft.am.from === draft.am.to || draft.pm.from === draft.pm.to){
+    $("setupErr").textContent = "Pick a different station to start and finish each trip.";
+    return;
+  }
+  const before = TRIP;
+  TRIP = draft;
+  if(!buildLegs()){ TRIP = before; $("setupErr").textContent = "Those stations aren't on that line."; return; }
+  saveTrip();
+  $("setup").classList.remove("open");
+  startBoard();
+};
+$("changeTrip").onclick = () => { $("settings").classList.remove("open"); openSetup(false); };
+function applyLineColor(){
+  const c = LINE_COLORS[TRIP.line];
+  if(c) app.style.setProperty("--pill", c[0]);
+}
+
+// Start on the saved trip at once when the station list is already on this
+// device; otherwise (first visit, or stations that no longer fit) show setup.
+// Either way the station list is refreshed in the background.
+async function boot(){
+  TRIP = loadTrip();
+  NET = loadNetCache();
+  if(TRIP && NET && buildLegs()) startBoard();
+  else if(!TRIP) openSetup(true);
+  if(NET && Date.now() - (NET.at || 0) < 86400000 && S.started) return;
+  let err = await fetchNet();
+  while(err && !NET){
+    $("setupErr").textContent = "Couldn't load the station list: " + err + " Trying again shortly.";
+    if(!$("setup").classList.contains("open") && !S.started){ $("empty").textContent = "Couldn't load the station list: " + err; }
+    await new Promise(r => setTimeout(r, 30000));
+    err = await fetchNet();
+  }
+  if($("setup").classList.contains("open")) paintSetup();
+  else if(!S.started){
+    if(TRIP && buildLegs()) startBoard();
+    else openSetup(true);
+  }
+}
+
 if("serviceWorker" in navigator){ navigator.serviceWorker.register("sw.js").catch(()=>{}); }
 function applyScale(){ app.style.setProperty("--tscale", String(CFG.textSize||1)); }
-applyScale(); paintLegPick(); startBoard();
+applyScale(); boot();
 </script>
 </body>
 </html>
