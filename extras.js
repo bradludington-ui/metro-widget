@@ -151,3 +151,36 @@ export async function incidents(env, line) {
     .filter(i => i.text)
     .sort((a, b) => b.updated.localeCompare(a.updated));
 }
+
+/* ---------------------- Federal operating status ---------------------- */
+
+const OPM_TTL_MS = 10 * 60000;
+let OPM_MEM = null;
+
+/**
+ * OPM's operating status for the Washington, DC, area (free, no key):
+ * { normal, summary, message, appliesTo, url }. `normal` is true only for a
+ * plain "Open"; delayed arrival, unscheduled leave/telework and closures are
+ * all not normal. OPM's response has StatusSummary, ShortStatusMessage,
+ * AppliesTo and StatusWebPage, among others.
+ */
+export async function opmStatus() {
+  if (OPM_MEM && Date.now() - OPM_MEM.at < OPM_TTL_MS) return OPM_MEM.data;
+  const r = await fetch("https://www.opm.gov/json/operatingstatus.json",
+    { headers: { accept: "application/json", "user-agent": "next-train-board" }, cf: { cacheTtl: 300 } });
+  if (!r.ok) throw new Error("OPM returned " + r.status);
+  const j = await r.json();
+  const clean = v => String(v || "").replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim();
+  const summary = clean(j.StatusSummary || j.StatusType);
+  if (!summary) throw new Error("OPM gave no status");
+  const data = {
+    normal: /^open\.?$/i.test(summary),
+    summary,
+    message: clean(j.ShortStatusMessage),
+    appliesTo: clean(j.AppliesTo).replace(/^applies to:\s*/i, ""),
+    url: /^https:\/\/www\.opm\.gov\//.test(j.StatusWebPage || "") ? j.StatusWebPage
+      : "https://www.opm.gov/policy-data-oversight/snow-dismissal-procedures/current-status/",
+  };
+  OPM_MEM = { data, at: Date.now() };
+  return data;
+}

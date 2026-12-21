@@ -125,3 +125,42 @@ test("incidents route: known lines only, needs a key, errors reported", async t 
   assert.equal(ok.body.line, "BL");
   assert.equal(ok.body.incidents.length, 2);
 });
+
+const opm = (summary, extra = {}) => new Response(JSON.stringify({
+  Title: "Federal Government Operating Status", Location: "Washington, DC, Area",
+  AppliesTo: "Applies to: Monday, December 21, 2026", StatusType: "Alert", StatusSummary: summary,
+  ShortStatusMessage: "Federal agencies in the Washington, DC, area are <b>OPEN</b> under 2 hours DELAYED ARRIVAL.",
+  StatusWebPage: "https://www.opm.gov/policy-data-oversight/snow-dismissal-procedures/current-status/", ...extra }));
+
+test("OPM: a delayed arrival is not normal; tags stripped; cached for 10 minutes", async t => {
+  const calls = mockFetch(t, () => opm("Open - 2 hours Delayed Arrival"));
+  const { extras } = await freshWorker();
+  const s = await extras.opmStatus();
+  assert.equal(s.normal, false);
+  assert.equal(s.summary, "Open - 2 hours Delayed Arrival");
+  assert.equal(s.message, "Federal agencies in the Washington, DC, area are OPEN under 2 hours DELAYED ARRIVAL.");
+  assert.equal(s.appliesTo, "Monday, December 21, 2026");
+  assert.equal(new URL(calls[0].url).hostname, "www.opm.gov");
+  await extras.opmStatus();
+  assert.equal(calls.length, 1);
+});
+
+test("OPM: plain Open is normal; telework option is not; odd links are replaced", async t => {
+  let summary = "Open";
+  mockFetch(t, () => opm(summary, { StatusWebPage: "javascript:alert(1)" }));
+  let { extras } = await freshWorker();
+  const s = await extras.opmStatus();
+  assert.equal(s.normal, true);
+  assert.match(s.url, /^https:\/\/www\.opm\.gov\//);
+  summary = "Open - With Option for Unscheduled Leave or Unscheduled Telework";
+  ({ extras } = await freshWorker());
+  assert.equal((await extras.opmStatus()).normal, false);
+});
+
+test("OPM route: errors are reported, not thrown", async t => {
+  mockFetch(t, () => new Response("nope", { status: 503 }));
+  const worker = (await fresh("../worker.js")).default;
+  const r = await call(worker, "/api/opm", {});
+  assert.equal(r.status, 200);
+  assert.match(r.body.error, /OPM returned 503/);
+});

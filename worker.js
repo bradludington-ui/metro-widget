@@ -2,7 +2,7 @@
 // else to the static assets (index.html, sw.js, icons).
 
 import { scheduledDepartures, scheduleDiagnose } from "./schedule.js";
-import { rideMinutes, forecast, incidents } from "./extras.js";
+import { rideMinutes, forecast, incidents, opmStatus } from "./extras.js";
 
 // WMATA's old shared demo key no longer works, so without a WMATA_KEY
 // secret there is nothing to call with. Say so plainly.
@@ -39,6 +39,10 @@ export default {
     }
     if (url.pathname === "/api/incidents") {
       return disruptions(url, env);
+    }
+    if (url.pathname === "/api/opm") {
+      try { return json(await opmStatus(), 200); }
+      catch (e) { return json({ error: String(e && e.message || e) }, 200); }
     }
     // Not an API route — let the static assets handle it.
     return env.ASSETS.fetch(request);
