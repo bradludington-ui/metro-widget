@@ -55,7 +55,9 @@ a delay en route can make it a few minutes late.
 
 When WMATA reports an incident on your line — a delay, single tracking, a station closure — an
 amber banner appears above the card with WMATA's own description and when it was last
-updated, one line per incident. It's checked every two minutes while the board is in view
+updated, one per incident. Each shows two lines, with **More** to read the rest, and **×**
+to hide it. A hidden alert stays hidden on that device until WMATA changes it, so a new or
+updated notice always shows; the OPM line works the same way. It's checked every two minutes while the board is in view
 (`/api/incidents`, which reads WMATA's rail incidents and keeps the full list for a
 minute). With no incidents, or if the check fails for over ten minutes, the banner isn't
 shown.

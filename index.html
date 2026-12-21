@@ -61,11 +61,19 @@
 
   .alerts{flex:0 0 auto;display:flex;flex-direction:column;gap:6px}
   .alerts[hidden]{display:none}
-  .alerts p{background:var(--warn-bg);color:var(--warn-text);border-left:4px solid var(--warn-edge);
-    border-radius:12px;padding:9px 12px;font-size:calc(13.5px * var(--tscale));line-height:1.4}
-  .alerts p b{font-weight:700}
-  .alerts p span{display:block;font-size:12px;opacity:.8;margin-top:2px}
-  .alerts p a{color:inherit;font-weight:600}
+  .alert{position:relative;background:var(--warn-bg);color:var(--warn-text);border-left:4px solid var(--warn-edge);
+    border-radius:12px;padding:9px 40px 9px 12px;font-size:calc(13.5px * var(--tscale));line-height:1.4}
+  .alert b{font-weight:700}
+  /* Two lines until "More" is tapped. */
+  .alert .atext{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+  .alert.open .atext{display:block}
+  .alert .ameta{font-size:12px;margin-top:2px;display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+  .alert .ameta span{opacity:.8}
+  .alert a,.alert .more{color:inherit;font-weight:700;font-size:12px}
+  .alert .more{background:none;border:0;padding:0;min-height:0;text-decoration:underline;cursor:pointer}
+  .alert .more[hidden]{display:none}
+  .alert .x{position:absolute;top:2px;right:2px;width:36px;height:36px;min-height:0;padding:0;
+    background:none;border:0;color:inherit;font-size:20px;line-height:1;cursor:pointer;border-radius:10px}
   .wx{flex:0 0 auto;display:flex;align-items:center;gap:12px;padding:10px 14px;border-radius:16px;background:var(--surface)}
   .wx[hidden]{display:none}
   .wx .temp{font-size:calc(22px * var(--tscale));font-weight:800;font-variant-numeric:tabular-nums;white-space:nowrap}
@@ -671,24 +679,64 @@ function render(){
 // Disruption banner: one line per Blue Line incident. Hidden when there are
 // none, and when the last good answer is over 10 minutes old, so a stale
 // warning doesn't linger.
+// Each alert shows two lines, with "More" to read the rest, and × to hide it.
+// A hidden alert stays hidden on this device until WMATA (or OPM) changes
+// it — a new or updated notice always shows.
+const DISMISS_KEY = "metro-widget-dismissed";
+let dismissed = {};
+try{ dismissed = JSON.parse(localStorage.getItem(DISMISS_KEY)) || {}; }catch(e){}
+const expanded = new Set();
+function alertBox(id, version, inner, meta){
+  if(dismissed[id] === version) return "";
+  return '<div class="alert' + (expanded.has(id) ? " open" : "") + '" data-id="' + esc(id) + '" data-v="' + esc(version) + '">' +
+    '<div class="atext">' + inner + '</div>' +
+    '<div class="ameta">' + meta + '<button type="button" class="more" aria-expanded="' + expanded.has(id) + '">' +
+    (expanded.has(id) ? "Less" : "More") + '</button></div>' +
+    '<button type="button" class="x" aria-label="Dismiss this alert">×</button></div>';
+}
 let alertsHtml = null;
 function paintAlerts(){
   const list = S.inc && Date.now() - S.inc.at < 600000 ? S.inc.list : [];
   // OPM only when it's anything other than a plain "Open", and only while the
   // answer is under two hours old.
   const o = CFG.opm && S.opm && Date.now() - S.opm.at < 2*3600000 && !S.opm.data.normal ? S.opm.data : null;
-  const opmHtml = o ? "<p><b>OPM: " + esc(o.summary) + "</b>" +
-    (o.message ? " " + esc(o.message) : "") +
-    "<span>" + (o.appliesTo ? "Applies to " + esc(o.appliesTo) + " · " : "") +
-    '<a href="' + esc(o.url) + '" target="_blank" rel="noopener">Details</a></span></p>' : "";
+  const opmHtml = o ? alertBox("opm", o.summary + "|" + o.appliesTo,
+    "<b>OPM: " + esc(o.summary) + "</b>" + (o.message ? " " + esc(o.message) : ""),
+    (o.appliesTo ? "<span>Applies to " + esc(o.appliesTo) + "</span>" : "") +
+    '<a href="' + esc(o.url) + '" target="_blank" rel="noopener">Details</a>') : "";
   const html = opmHtml + list.map(i => {
     const t = /^\d{4}-\d\d-\d\dT\d\d:\d\d/.test(i.updated) ? new Date(i.updated) : null;
-    return "<p><b>" + esc(i.type) + ":</b> " + esc(i.text) +
-      (t && !isNaN(t) ? "<span>Updated " + fmtClock(t) + "</span>" : "") + "</p>";
+    return alertBox("inc:" + i.id, i.updated + "|" + i.text, "<b>" + esc(i.type) + ":</b> " + esc(i.text),
+      t && !isNaN(t) ? "<span>Updated " + fmtClock(t) + "</span>" : "");
   }).join("");
   if(html !== alertsHtml){ $("alerts").innerHTML = html; alertsHtml = html; }
   $("alerts").hidden = !html;
+  // "More" only where the text is actually cut off. Measured after the banner
+  // is shown (hidden, everything measures zero) and on every refresh, so a
+  // change of text size or screen width is picked up.
+  for(const box of $("alerts").querySelectorAll(".alert:not(.open)")){
+    const t = box.querySelector(".atext");
+    if(t.clientHeight) box.querySelector(".more").hidden = t.scrollHeight <= t.clientHeight + 1;
+  }
 }
+$("alerts").addEventListener("click", e => {
+  const box = e.target.closest(".alert");
+  if(!box) return;
+  const id = box.dataset.id;
+  if(e.target.closest(".x")){
+    dismissed[id] = box.dataset.v;
+    // Forget dismissals for alerts WMATA and OPM no longer report (not just
+    // ones off screen: an alert already dismissed isn't on screen either).
+    const current = new Set((S.inc ? S.inc.list : []).map(i => "inc:" + i.id));
+    if(S.opm && !S.opm.data.normal) current.add("opm");
+    for(const k of Object.keys(dismissed)) if(!current.has(k)) delete dismissed[k];
+    try{ localStorage.setItem(DISMISS_KEY, JSON.stringify(dismissed)); }catch(err){}
+    paintAlerts();
+  } else if(e.target.closest(".more")){
+    if(expanded.has(id)) expanded.delete(id); else expanded.add(id);
+    paintAlerts();
+  }
+});
 
 // Weather strip: your stop at the hour you arrive (or leave, or now), plus
 // today's range there.
