@@ -16,8 +16,14 @@ trips. ⚙ → **Change my stations** brings the setup back.
 Anyone who used the board before stations could be picked keeps the original commute,
 Franconia-Springfield → Crystal City on the Blue Line, without seeing the setup.
 
-A train counts if it runs from your start to your stop and goes at least as far as your
-stop, so trains turning back early and trains going the other way are left off. Any line
+A train counts if its line runs from your start to your stop and it's heading that way;
+trains going the other way are left off. A train that ends before your stop — a short turn,
+or every train during track work, such as Blue Line trains ending at Foggy Bottom — is still
+shown, marked **Ends before** your stop, with no arrival time. The card prefers the first
+train that does reach your stop; if none does, it shows the next one heading your way and
+says where it ends. When every live train is ending short, the published timetable is
+hidden, since it doesn't describe that day's service, and a line above the list says so.
+Any line
 that makes the trip counts: from Rosslyn to Metro Center, Orange and Silver trains are
 shown alongside Blue, each with its own coloured pill. Transfers aren't covered — both
 stations of a trip must be on the line you pick.
