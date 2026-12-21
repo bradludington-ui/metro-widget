@@ -88,3 +88,40 @@ test("weather route: known stations only; errors are reported, not thrown", asyn
   assert.equal(r.status, 200);
   assert.match(r.body.error, /Open-Meteo returned 500/);
 });
+
+const wmataIncidents = () => new Response(JSON.stringify({ Incidents: [
+  { IncidentID: "A", IncidentType: "Delay", LinesAffected: "BL; OR; SV;", DateUpdated: "2026-12-21T07:40:00",
+    Description: "Blue/Orange/Silver Line: Expect delays   due to a disabled train at Rosslyn." },
+  { IncidentID: "B", IncidentType: "Alert", LinesAffected: "RD;", DateUpdated: "2026-12-21T07:50:00",
+    Description: "Red Line: Single tracking between Shady Grove and Twinbrook." },
+  { IncidentID: "C", IncidentType: "Alert", LinesAffected: "BL;", DateUpdated: "2026-12-21T07:55:00",
+    Description: "Blue Line: Trains single tracking between Van Dorn St and Franconia-Springfield." },
+] }));
+
+test("incidents: only the asked-for line, newest first, cached for a minute", async t => {
+  const calls = mockFetch(t, () => wmataIncidents());
+  const { extras } = await freshWorker();
+  const bl = await extras.incidents({ WMATA_KEY: "k" }, "BL");
+  assert.deepEqual(bl.map(i => i.id), ["C", "A"]);
+  assert.equal(bl[1].text, "Blue/Orange/Silver Line: Expect delays due to a disabled train at Rosslyn.");
+  assert.equal(calls[0].init.headers.api_key, "k");
+  assert.match(calls[0].url, /Incidents\.svc\/json\/Incidents$/);
+  assert.deepEqual((await extras.incidents({ WMATA_KEY: "k" }, "RD")).map(i => i.id), ["B"]);
+  assert.equal(calls.length, 1, "second line served from the cached list");
+});
+
+test("incidents route: known lines only, needs a key, errors reported", async t => {
+  let fail = false;
+  mockFetch(t, () => (fail ? new Response("down", { status: 500 }) : wmataIncidents()));
+  const worker = (await fresh("../worker.js")).default;
+  assert.equal((await call(worker, "/api/incidents?line=XX", { WMATA_KEY: "k" })).status, 400);
+  assert.equal((await call(worker, "/api/incidents?line=BL", {})).body.noKey, true);
+  fail = true;
+  const bad = await call(worker, "/api/incidents?line=BL", { WMATA_KEY: "k" });
+  assert.equal(bad.status, 200);
+  assert.match(bad.body.error, /WMATA returned 500 for incidents/);
+  fail = false;
+  const ok = await call(worker, "/api/incidents?line=bl", { WMATA_KEY: "k" });
+  assert.equal(ok.body.line, "BL");
+  assert.equal(ok.body.incidents.length, 2);
+});

@@ -1,7 +1,7 @@
 # Next Train — Blue Line commute board
 
 A small desk widget that watches WMATA's real-time Blue Line predictions and shows the next
-train, when it gets you to your stop, and the weather for the ride.
+train, when it gets you to your stop, any Blue Line disruptions, and the weather for the ride.
 
 It covers both directions of the day, picked by the clock:
 
@@ -32,6 +32,15 @@ each train also shows when it gets you there: the card says "Arrives Crystal Cit
 8:39 AM", and each row reads "8:20 → 8:39 AM". It's the departure plus WMATA's scheduled
 ride time between the two stations (`/api/ride`, cached for a week), so a delay en route
 can make it a few minutes late. Where you get off is `off` in `LEGS` in `index.html`.
+
+### Disruptions
+
+When WMATA reports a Blue Line incident — a delay, single tracking, a station closure — an
+amber banner appears above the card with WMATA's own description and when it was last
+updated, one line per incident. It's checked every two minutes while the board is in view
+(`/api/incidents`, which reads WMATA's rail incidents and keeps the full list for a
+minute). With no incidents, or if the check fails for over ten minutes, the banner isn't
+shown.
 
 ### Weather
 
@@ -244,7 +253,7 @@ status line tells you whether it's a rate limit or a dead connection.
 | `worker.js` | Worker entry point: WMATA proxy (`/api/trains`, `/api/schedule`) |
 | `tests/` | Automated tests (`node --test`) |
 | `schedule.js` | WMATA's published timetable (`/api/schedule`), which fills the board past the live prediction horizon |
-| `extras.js` | Ride time between your stations (`/api/ride`) and the weather (`/api/weather`) |
+| `extras.js` | Ride time between your stations (`/api/ride`), the weather (`/api/weather`) and Blue Line incidents (`/api/incidents`) |
 | `manifest.webmanifest` | Makes it installable as a taskbar app |
 | `sw.js` | Service worker; required for installability, never caches train data |
 | `icon-192.png`, `icon-512.png` | App icons |

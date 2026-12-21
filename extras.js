@@ -121,3 +121,33 @@ export async function forecast(station) {
   WX_MEM.set(station, { data, at: Date.now() });
   return data;
 }
+
+/* ------------------------- Disruptions ------------------------- */
+
+const INC_TTL_MS = 60000;
+let INC_MEM = null;
+
+/**
+ * Current WMATA rail incidents that affect one line, newest first:
+ * [{ id, type, text, updated }]. WMATA's response looks like
+ * { Incidents: [{ IncidentID, IncidentType, Description, LinesAffected: "BL; OR;", DateUpdated }] }.
+ * The full list is cached for a minute and shared by every line asked about.
+ */
+export async function incidents(env, line) {
+  if (!INC_MEM || Date.now() - INC_MEM.at >= INC_TTL_MS) {
+    const r = await fetch("https://api.wmata.com/Incidents.svc/json/Incidents",
+      { headers: { api_key: env.WMATA_KEY }, cache: "no-store" });
+    if (!r.ok) throw new Error("WMATA returned " + r.status + " for incidents");
+    INC_MEM = { list: (await r.json()).Incidents || [], at: Date.now() };
+  }
+  return INC_MEM.list
+    .filter(i => String(i.LinesAffected || "").split(/[;,\s]+/).includes(line))
+    .map(i => ({
+      id: String(i.IncidentID || ""),
+      type: String(i.IncidentType || "Alert"),
+      text: String(i.Description || "").replace(/\s+/g, " ").trim(),
+      updated: String(i.DateUpdated || ""),
+    }))
+    .filter(i => i.text)
+    .sort((a, b) => b.updated.localeCompare(a.updated));
+}

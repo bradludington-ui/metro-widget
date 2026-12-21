@@ -14,6 +14,7 @@
     --ring:#0B5CAD; --pill:#0076A8; --seg-on:#10151C; --seg-on-text:#FFFFFF;
     --calm:#0B5CAD; --idle:#4A5463;
     --ok:#1F9D55; --bad:#C0262D;
+    --warn-bg:#FFF1DB; --warn-text:#6B3D00; --warn-edge:#B45309;
     --tscale:1;
     color-scheme:light;
   }
@@ -22,6 +23,7 @@
       --bg:#0E1116; --surface:#1A1F27; --text:#EEF1F5; --muted:#A3ACB8; --line:#262C36;
       --ring:#5AA9E6; --seg-on:#EEF1F5; --seg-on-text:#10151C; --idle:#36404D;
       --ok:#3DDC84; --bad:#FF6B6B;
+      --warn-bg:#3A2A12; --warn-text:#FFD9A0; --warn-edge:#F0A23B;
       color-scheme:dark;
     }
   }
@@ -57,6 +59,12 @@
   .arrive{font-size:calc(14.5px * var(--tscale));font-weight:700}
   .arrive:empty{display:none}
 
+  .alerts{flex:0 0 auto;display:flex;flex-direction:column;gap:6px}
+  .alerts[hidden]{display:none}
+  .alerts p{background:var(--warn-bg);color:var(--warn-text);border-left:4px solid var(--warn-edge);
+    border-radius:12px;padding:9px 12px;font-size:calc(13.5px * var(--tscale));line-height:1.4}
+  .alerts p b{font-weight:700}
+  .alerts p span{display:block;font-size:12px;opacity:.8;margin-top:2px}
   .wx{flex:0 0 auto;display:flex;align-items:center;gap:12px;padding:10px 14px;border-radius:16px;background:var(--surface)}
   .wx[hidden]{display:none}
   .wx .temp{font-size:calc(22px * var(--tscale));font-weight:800;font-variant-numeric:tabular-nums;white-space:nowrap}
@@ -118,6 +126,8 @@
     </div>
     <div class="chip"><span class="dot" id="dot" aria-hidden="true"></span><span id="statusline">Starting…</span></div>
   </header>
+
+  <section class="alerts" id="alerts" aria-label="Blue Line disruptions" role="status" hidden></section>
 
   <section class="hero" aria-label="Your train">
     <div class="lede" id="lede">NEXT TRAIN</div>
@@ -225,7 +235,9 @@ const S = {
   ride:{},            // leg id -> scheduled ride time in minutes, for arrival times
   rideTried:{},       // leg id -> when we last asked
   wx:{},              // station -> { data, at } from /api/weather
-  wxTried:{}          // station -> when we last asked
+  wxTried:{},         // station -> when we last asked
+  inc:null,           // { list, at } from /api/incidents
+  incTried:0
 };
 const $ = id => document.getElementById(id);
 const app = $("app");
@@ -378,6 +390,16 @@ async function fetchWeather(){
   }catch(e){}
 }
 
+// WMATA's current Blue Line incidents (delays, single tracking, closures);
+// every two minutes while the board is in view.
+async function fetchIncidents(){
+  S.incTried = Date.now();
+  try{
+    const j = await (await fetch("/api/incidents?line=BL", {cache:"no-store"})).json();
+    if(Array.isArray(j.incidents)) S.inc = { list: j.incidents, at: Date.now() };
+  }catch(e){}
+}
+
 function relevant(){
   const leg = L(), cut = Date.now() - 90000;
   const blue = S.trains.filter(t => t.epoch > cut && t.line === leg.line);
@@ -478,6 +500,7 @@ function render(){
   $("updated").textContent = feedNote;
 
   paintWeather(target ? target.epoch : Date.now());
+  paintAlerts();
 
   if(!target){
     $("arrive").textContent = "";
@@ -494,6 +517,21 @@ function render(){
     (away < 1 ? "arriving now" : away + " min away") + (target.scheduled ? " · scheduled" : "");
   // Arrival = departure + WMATA's scheduled ride time; delays can shift it.
   $("arrive").textContent = ride ? "Arrives " + leg.offName + " about " + fmtClock(new Date(target.epoch + ride*60000)) : "";
+}
+
+// Disruption banner: one line per Blue Line incident. Hidden when there are
+// none, and when the last good answer is over 10 minutes old, so a stale
+// warning doesn't linger.
+let alertsHtml = null;
+function paintAlerts(){
+  const list = S.inc && Date.now() - S.inc.at < 600000 ? S.inc.list : [];
+  const html = list.map(i => {
+    const t = /^\d{4}-\d\d-\d\dT\d\d:\d\d/.test(i.updated) ? new Date(i.updated) : null;
+    return "<p><b>" + esc(i.type) + ":</b> " + esc(i.text) +
+      (t && !isNaN(t) ? "<span>Updated " + fmtClock(t) + "</span>" : "") + "</p>";
+  }).join("");
+  if(html !== alertsHtml){ $("alerts").innerHTML = html; alertsHtml = html; }
+  $("alerts").hidden = !html;
 }
 
 // Weather strip: the hour your train leaves (or now), plus today's range.
@@ -528,6 +566,7 @@ setInterval(async ()=>{
   const legId = L().id, station = L().from;
   if(!S.ride[legId] && Date.now() - (S.rideTried[legId] || 0) > 60000) fetchRide();
   if(Date.now() - (S.wxTried[station] || 0) > 30*60000) fetchWeather();
+  if(Date.now() - S.incTried > 120000) fetchIncidents();
   if(Date.now() - S.lastFetch < pollInterval() - 500) return;
   await fetchTrains();
 }, 1000);
@@ -537,7 +576,7 @@ setInterval(async ()=>{
 function startBoard(){
   setLeg(activeLegId(new Date()));   // settle AM/PM first, so the first replies aren't dropped as stale
   holdScreen();
-  fetchTrains(); fetchSchedule(); fetchRide(); fetchWeather();
+  fetchTrains(); fetchSchedule(); fetchRide(); fetchWeather(); fetchIncidents();
   render();
 }
 // Some browsers only grant the screen wake lock after a tap.
