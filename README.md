@@ -308,10 +308,13 @@ logic (AM/PM switching, rendering) isn't covered — that needs a browser.
 
 ## Stations and the server
 
-Every route that takes a station checks it against WMATA's station list (`stations.js`),
-so a made-up code is refused before anything is proxied or downloaded. The list is built
-from WMATA's `jLines`, `jStations` and one `jPath` per line — eight calls — and kept for a
-week in memory and in the `TIMETABLE` KV namespace. The timetable is indexed per pair of
+Every route that takes a station checks it against the station list (`stations.js`), so a
+made-up code is refused before anything is proxied or downloaded. The order of stations on
+each line is written out in `stations.js`; names and locations come from WMATA's
+`jStations` (one call), and the result is kept for a week in memory and in the `TIMETABLE`
+KV namespace. WMATA's own line paths (`jLines`/`jPath`) aren't used: in December 2026 they
+returned Blue as six stations and Orange as four. When a station opens, add its code to
+each line it serves in `stations.js`. The timetable is indexed per pair of
 stations and kept for 12 hours, so each distinct commute costs one GTFS download about
 twice a day.
 

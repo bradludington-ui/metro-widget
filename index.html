@@ -216,7 +216,8 @@
  * setup screen and kept on this device. LEGS is built from that and from
  * WMATA's station list (each line's stations in order, from /api/stations).
  * ------------------------------------------------------------------ */
-const TRIP_KEY = "metro-widget-trip", NET_KEY = "metro-widget-net", SEEN_KEY = "metro-widget-setup-seen";
+// "-v2": the first station lists saved on devices had WMATA's broken line paths.
+const TRIP_KEY = "metro-widget-trip", NET_KEY = "metro-widget-net-v2", SEEN_KEY = "metro-widget-setup-seen";
 // The board's original commute: Franconia-Springfield to Crystal City.
 const DEFAULT_TRIP = { line:"BL", am:{ from:"J03", to:"C09" }, pm:{ from:"C09", to:"J03" } };
 // Line colours for the pills, with a text colour that reads on each.
