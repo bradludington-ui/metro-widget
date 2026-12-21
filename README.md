@@ -16,8 +16,14 @@ trips. ⚙ → **Change my stations** brings the setup back.
 Anyone who used the board before stations could be picked keeps the original commute,
 Franconia-Springfield → Crystal City on the Blue Line, without seeing the setup.
 
-A train counts if it runs from your start to your stop and goes at least as far as your
-stop, so trains turning back early and trains going the other way are left off. Any line
+A train counts if its line runs from your start to your stop and it's heading that way;
+trains going the other way are left off. A train that ends before your stop — a short turn,
+or every train during track work, such as Blue Line trains ending at Foggy Bottom — is still
+shown, marked **Ends before** your stop, with no arrival time. The card prefers the first
+train that does reach your stop; if none does, it shows the next one heading your way and
+says where it ends. When every live train is ending short, the published timetable is
+hidden, since it doesn't describe that day's service, and a line above the list says so.
+Any line
 that makes the trip counts: from Rosslyn to Metro Center, Orange and Silver trains are
 shown alongside Blue, each with its own coloured pill. Transfers aren't covered — both
 stations of a trip must be on the line you pick.
@@ -302,10 +308,13 @@ logic (AM/PM switching, rendering) isn't covered — that needs a browser.
 
 ## Stations and the server
 
-Every route that takes a station checks it against WMATA's station list (`stations.js`),
-so a made-up code is refused before anything is proxied or downloaded. The list is built
-from WMATA's `jLines`, `jStations` and one `jPath` per line — eight calls — and kept for a
-week in memory and in the `TIMETABLE` KV namespace. The timetable is indexed per pair of
+Every route that takes a station checks it against the station list (`stations.js`), so a
+made-up code is refused before anything is proxied or downloaded. The order of stations on
+each line is written out in `stations.js`; names and locations come from WMATA's
+`jStations` (one call), and the result is kept for a week in memory and in the `TIMETABLE`
+KV namespace. WMATA's own line paths (`jLines`/`jPath`) aren't used: in December 2026 they
+returned Blue as six stations and Orange as four. When a station opens, add its code to
+each line it serves in `stations.js`. The timetable is indexed per pair of
 stations and kept for 12 hours, so each distinct commute costs one GTFS download about
 twice a day.
 

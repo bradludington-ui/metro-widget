@@ -92,6 +92,7 @@
   .mid{flex:1;min-width:0;display:flex;flex-direction:column;gap:1px}
   .dest{font-size:calc(15.5px * var(--tscale));font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .note{font-size:calc(12.5px * var(--tscale));color:var(--muted)}
+  .note b{font-weight:700;color:var(--warn-edge)}
   .min{font-size:calc(19px * var(--tscale));font-weight:700;font-variant-numeric:tabular-nums;white-space:nowrap}
   .empty{padding:14px 4px;color:var(--muted);font-size:calc(14px * var(--tscale));line-height:1.55}
 
@@ -215,7 +216,8 @@
  * setup screen and kept on this device. LEGS is built from that and from
  * WMATA's station list (each line's stations in order, from /api/stations).
  * ------------------------------------------------------------------ */
-const TRIP_KEY = "metro-widget-trip", NET_KEY = "metro-widget-net", SEEN_KEY = "metro-widget-setup-seen";
+// "-v2": the first station lists saved on devices had WMATA's broken line paths.
+const TRIP_KEY = "metro-widget-trip", NET_KEY = "metro-widget-net-v2", SEEN_KEY = "metro-widget-setup-seen";
 // The board's original commute: Franconia-Springfield to Crystal City.
 const DEFAULT_TRIP = { line:"BL", am:{ from:"J03", to:"C09" }, pm:{ from:"C09", to:"J03" } };
 // Line colours for the pills, with a text colour that reads on each.
@@ -500,23 +502,32 @@ async function fetchNet(){
   }catch(e){ return e.message; }
 }
 
-// A train is yours if its line runs from your start to your stop, in that
-// order, and it goes at least as far as your stop. So a train that turns
-// back early is left off, and so is one headed the other way. Any line that
+// A train is yours if its line runs from your start to your stop and it's
+// heading that way; one headed the other way is left off. Any line that
 // makes the trip counts: from Rosslyn to Metro Center, Orange and Silver
 // trains take you there as well as Blue.
-function makesTrip(leg, t){
+// A train that ends before your stop — a short turn, or every train during
+// track work, like Blue trains ending at Foggy Bottom — is still shown, but
+// marked `short`, so the board never goes blank while trains are running.
+function headedYourWay(leg, t){
   const line = lineOf(t.line);
-  if(!line) return false;
+  if(!line) return null;
   const codes = line.stations.map(st => st.code);
   const i = codes.indexOf(leg.from), j = codes.indexOf(leg.off), d = codes.indexOf(t.destCode);
-  if(i < 0 || j < 0 || d < 0 || i === j) return false;
+  if(i < 0 || j < 0 || d < 0 || i === j) return null;
   const dir = Math.sign(j - i);
-  return (d - j) * dir >= 0;
+  if((d - i) * dir <= 0) return null;          // the other way, or ends here
+  return { short: (d - j) * dir < 0 };
 }
 function relevant(){
   const leg = L(), cut = Date.now() - 90000;
-  return S.trains.filter(t => t.epoch > cut && makesTrip(leg, t));
+  const out = [];
+  for(const t of S.trains){
+    if(t.epoch <= cut) continue;
+    const way = headedYourWay(leg, t);
+    if(way) out.push({ ...t, short: way.short });
+  }
+  return out;
 }
 // GTFS names lines differently ("B", "BLUE"); the board's pills use WMATA's codes.
 function gtfsLine(name, fallback){
@@ -558,9 +569,14 @@ function render(){
   const horizon = Date.now() + CFG.lookAhead*60000;
   const live = relevant();
   const liveFurthest = live.length ? live[live.length-1].epoch : Date.now();
+  // When every live train ends before your stop, service is cut back (track
+  // work, an incident) and the published timetable doesn't describe today,
+  // so it's left out rather than promising trains that aren't running.
+  const cutBack = live.length > 0 && live.every(t => t.short);
+  const shortEnd = cutBack ? live[0].dest : "";
   // Timetable entries only past the end of live coverage, and never one that
   // would duplicate a train the live feed already knows about.
-  const fill = S.sched
+  const fill = cutBack ? [] : S.sched
     .filter(d => d.epoch > liveFurthest + 90000 && d.epoch <= horizon)
     .filter(d => !live.some(t => Math.abs(t.epoch - d.epoch) < 150000))
     .map(d => ({ line: gtfsLine(d.line, leg.line), car:"", dest: d.headsign || leg.offName,
@@ -568,8 +584,10 @@ function render(){
   const all = live.concat(fill).sort((a,b)=>a.epoch-b.epoch);
   const list = all.filter(t => t.epoch <= horizon);
   const furthest = live.length ? Math.round((liveFurthest - Date.now())/60000) : 0;
-  // The hero shows the next train that hasn't left yet.
-  const target = list.find(t => t.epoch - Date.now() > -30000) || null;
+  // The hero shows the next train that hasn't left and gets you to your stop;
+  // if none on the board does, the next one heading your way.
+  const upcoming = list.filter(t => t.epoch - Date.now() > -30000);
+  const target = upcoming.find(t => !t.short) || upcoming[0] || null;
   const ride = S.ride[leg.id] || 0;
 
   if(!list.length){
@@ -585,8 +603,9 @@ function render(){
       const out = (t.epoch - Date.now())/60000;
       const isT = t === target;
       const mm = out < 1 ? (out < 0.3 ? "Boarding" : "Arriving") : Math.floor(out) + " min";
-      const arr = ride ? t.epoch + ride*60000 : null;
-      const note = t.scheduled ? "Scheduled" : (t.car && !arr ? "Live · " + t.car + " cars" : "Live");
+      const arr = ride && !t.short ? t.epoch + ride*60000 : null;
+      const note = t.short ? "<b>Ends before " + esc(shortName(leg.offName)) + "</b>"
+                 : t.scheduled ? "Scheduled" : (t.car && !arr ? "Live · " + t.car + " cars" : "Live");
       const when = arr ? fmtHM(new Date(t.epoch)) + " → " + fmtClock(new Date(arr)) : fmtClock(new Date(t.epoch));
       return '<div class="row' + (isT ? " target" : "") + (t.scheduled ? " sched" : "") + '">' +
         '<span class="ln" style="' + pillStyle(t.line) + '">' + esc(t.line) + '</span>' +
@@ -599,7 +618,9 @@ function render(){
   // If WMATA's furthest prediction falls well short of the window, say so —
   // an apparently short board is otherwise indistinguishable from a bug.
   $("reach").textContent =
-      S.schedNoKey ? "no WMATA key set"
+      cutBack ? "Trains are ending at " + shortEnd + ", before " + leg.offName +
+                " — check WMATA for how to continue. Timetable hidden, as it may not match today."
+    : S.schedNoKey ? "no WMATA key set"
     : S.schedNeedsKey ? "timetable refused — GTFS subscription?"
     : (fill.length ? "live to " + furthest + " min, then timetable"
     : (list.length && furthest < CFG.lookAhead - 5
@@ -632,7 +653,10 @@ function render(){
   $("sub").textContent = lineName(target.line) + " Line to " + target.dest + " · " +
     (away < 1 ? "arriving now" : away + " min away") + (target.scheduled ? " · scheduled" : "");
   // Arrival = departure + WMATA's scheduled ride time; delays can shift it.
-  $("arrive").textContent = ride ? "Arrives " + leg.offName + " about " + fmtClock(new Date(target.epoch + ride*60000)) : "";
+  // A train ending before your stop has no arrival there; say where it ends.
+  $("arrive").textContent = target.short
+    ? "Ends at " + target.dest + " — doesn't reach " + leg.offName
+    : ride ? "Arrives " + leg.offName + " about " + fmtClock(new Date(target.epoch + ride*60000)) : "";
 }
 
 // Disruption banner: one line per Blue Line incident. Hidden when there are
