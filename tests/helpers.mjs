@@ -107,3 +107,28 @@ export function mockFetch(t, handler) {
 
 // Import a fresh copy of a module, so its in-memory caches start empty.
 export const fresh = path => import(new URL(path, import.meta.url).href + "?" + Math.random());
+
+// A small WMATA-shaped network: part of the Blue Line in order, and a bit of
+// the Red Line, in the shapes jLines, jStations and jPath return.
+const NET = {
+  BL: { name: "Blue", path: [["J03", "Franconia-Springfield", 38.7663, -77.1680], ["J02", "Van Dorn Street", 38.7993, -77.1290],
+    ["C13", "King St-Old Town", 38.8064, -77.0609], ["C10", "Ronald Reagan Washington National Airport", 38.8534, -77.0441],
+    ["C09", "Crystal City", 38.8579, -77.0511], ["C05", "Rosslyn", 38.8960, -77.0717], ["C01", "Metro Center", 38.8983, -77.0280],
+    ["G05", "Downtown Largo", 38.9007, -76.8446]] },
+  RD: { name: "Red", path: [["A15", "Shady Grove", 39.1199, -77.1646], ["A01", "Metro Center", 38.8983, -77.0280],
+    ["B11", "Glenmont", 39.0617, -77.0535]] },
+};
+export function wmataNetwork(url) {
+  if (url.includes("/jLines")) return new Response(JSON.stringify({ Lines: Object.entries(NET).map(([code, l]) => ({
+    LineCode: code, DisplayName: l.name, StartStationCode: l.path[0][0], EndStationCode: l.path.at(-1)[0] })) }));
+  if (url.includes("/jStations")) return new Response(JSON.stringify({ Stations: Object.values(NET).flatMap(l =>
+    l.path.map(([Code, Name, Lat, Lon]) => ({ Code, Name, Lat, Lon }))) }));
+  const m = /jPath\?FromStationCode=(\w+)/.exec(url);
+  if (m) {
+    const line = Object.values(NET).find(l => l.path[0][0] === m[1]);
+    return new Response(JSON.stringify({ Path: line.path.map(([StationCode, StationName], i) => ({ StationCode, StationName, SeqNum: i + 1 })) }));
+  }
+  return null;
+}
+// mockFetch handler that answers the station-list calls and hands the rest on.
+export const withNetwork = handler => (url, init) => wmataNetwork(url) || handler(url, init);
