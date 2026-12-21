@@ -55,7 +55,9 @@ a delay en route can make it a few minutes late.
 
 When WMATA reports an incident on your line — a delay, single tracking, a station closure — an
 amber banner appears above the card with WMATA's own description and when it was last
-updated, one line per incident. It's checked every two minutes while the board is in view
+updated, one per incident. Each shows two lines, with **More** to read the rest, and **×**
+to hide it. A hidden alert stays hidden on that device until WMATA changes it, so a new or
+updated notice always shows; the OPM line works the same way. It's checked every two minutes while the board is in view
 (`/api/incidents`, which reads WMATA's rail incidents and keeps the full list for a
 minute). With no incidents, or if the check fails for over ten minutes, the banner isn't
 shown.
@@ -70,9 +72,10 @@ minutes while the board is in view; an answer over two hours old isn't shown.
 
 ### Weather
 
-A strip under the card shows the forecast for the hour your train leaves — temperature,
-conditions and chance of rain — plus today's high and low, for the station you're starting
-from.
+A strip under the card shows the forecast at the stop you're heading to, for when you'll
+get there — temperature, conditions and chance of rain, e.g. "Cloudy when you arrive,
+8:39 AM" — plus today's high and low there. Until the arrival time is known it uses the
+departure time instead.
 
 In the morning it also checks the station your evening trip starts from between 3 and 8 PM,
 the window for the ride home. If rain or snow is 40% likely or more it adds a line such as "Rain likely around 5 PM
