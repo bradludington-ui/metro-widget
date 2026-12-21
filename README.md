@@ -70,9 +70,10 @@ minutes while the board is in view; an answer over two hours old isn't shown.
 
 ### Weather
 
-A strip under the card shows the forecast for the hour your train leaves — temperature,
-conditions and chance of rain — plus today's high and low, for the station you're starting
-from.
+A strip under the card shows the forecast at the stop you're heading to, for when you'll
+get there — temperature, conditions and chance of rain, e.g. "Cloudy when you arrive,
+8:39 AM" — plus today's high and low there. Until the arrival time is known it uses the
+departure time instead.
 
 In the morning it also checks the station your evening trip starts from between 3 and 8 PM,
 the window for the ride home. If rain or snow is 40% likely or more it adds a line such as "Rain likely around 5 PM

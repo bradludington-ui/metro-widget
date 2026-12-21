@@ -148,7 +148,7 @@
     <div class="arrive" id="arrive"></div>
   </section>
 
-  <section class="wx" id="wx" aria-label="Today's weather" hidden>
+  <section class="wx" id="wx" aria-label="Weather at your stop" hidden>
     <span class="temp" id="wxTemp"></span>
     <div class="what"><b id="wxNow"></b><span id="wxDay"></span><span class="home" id="wxHome"></span></div>
     <span class="rain" id="wxRain"></span>
@@ -413,6 +413,10 @@ async function fetchTrains(){
       // Pin each train to a wall-clock arrival when we hear about it, so the
       // board keeps counting down honestly if the feed goes dark.
       .map(t=>({...t, epoch: now + t.min*60000}))
+      // WMATA sometimes lists the same train twice (seen at Franconia, a
+      // terminal); keep one of each line, destination, minutes and cars.
+      .filter((t, i, all) => all.findIndex(u => u.line === t.line && u.destCode === t.destCode &&
+                                                u.min === t.min && u.car === t.car) === i)
       .sort((a,b)=>a.epoch-b.epoch);
     S.feedOk = true; S.errCount = 0; S.rateLimited = false;
   }catch(e){
@@ -456,9 +460,10 @@ async function fetchRide(){
   }catch(e){}
 }
 
-// Today's weather where this direction's train leaves from; every 30 minutes.
-// In the morning the evening start's is fetched too, for the ride-home rain check.
-async function fetchWeather(station = L().from){
+// Today's weather at the stop you're heading to; every 30 minutes. In the
+// morning the evening start's is fetched too, for the ride-home rain check
+// (the same station when the evening trip is the morning one reversed).
+async function fetchWeather(station = L().off){
   S.wxTried[station] = Date.now();
   try{
     const j = await (await fetch("/api/weather?station=" + station, {cache:"no-store"})).json();
@@ -622,7 +627,8 @@ function render(){
                 " — check WMATA for how to continue. Timetable hidden, as it may not match today."
     : S.schedNoKey ? "no WMATA key set"
     : S.schedNeedsKey ? "timetable refused — GTFS subscription?"
-    : (fill.length ? "live to " + furthest + " min, then timetable"
+    : (fill.length ? (live.length ? "live to " + furthest + " min, then timetable"
+                                  : "No live trains yet — timetable shown")
     : (list.length && furthest < CFG.lookAhead - 5
         ? "WMATA predicting " + furthest + " min out" : ""));
 
@@ -636,7 +642,10 @@ function render(){
   $("statusline").textContent = chip;
   $("updated").textContent = feedNote;
 
-  paintWeather(target ? target.epoch : Date.now());
+  // Weather where you're going, for when you get there: the arrival time when
+  // it's known, otherwise the departure (or now).
+  const arriveAt = target && !target.short && ride ? target.epoch + ride*60000 : null;
+  paintWeather(arriveAt || (target ? target.epoch : Date.now()), !!arriveAt);
   paintAlerts();
 
   if(!target){
@@ -681,15 +690,17 @@ function paintAlerts(){
   $("alerts").hidden = !html;
 }
 
-// Weather strip: the hour your train leaves (or now), plus today's range.
-function paintWeather(at){
-  const w = S.wx[L().from];
+// Weather strip: your stop at the hour you arrive (or leave, or now), plus
+// today's range there.
+function paintWeather(at, arriving){
+  const w = S.wx[L().off];
   if(!w){ $("wx").hidden = true; return; }
   const d = w.data;
   const hour = (d.hours || []).find(h => at >= h.at && at < h.at + 3600000) || (d.hours || [])[0];
   $("wx").hidden = false;
   $("wxTemp").textContent = hour && hour.temp != null ? hour.temp + "°" : (d.today.hi != null ? d.today.hi + "°" : "");
-  $("wxNow").textContent = (hour ? hour.summary : d.today.summary) + " at " + fmtClock(new Date(at));
+  $("wxNow").textContent = (hour ? hour.summary : d.today.summary) + (arriving ? " when you arrive, " : " at ") +
+    fmtClock(new Date(at));
   $("wxDay").textContent = d.place + " today: " + d.today.summary.toLowerCase() +
     (d.today.hi != null && d.today.lo != null ? ", " + d.today.hi + "° / " + d.today.lo + "°" : "");
   const rain = hour && hour.rain != null ? hour.rain : d.today.rain;
@@ -731,7 +742,7 @@ setInterval(render, 1000);
 setInterval(async ()=>{
   if(document.hidden || !S.started) return;
   if(Date.now() - S.schedAt > 600000) fetchSchedule();
-  const legId = L().id, station = L().from;
+  const legId = L().id, station = L().off;
   if(!S.ride[legId] && Date.now() - (S.rideTried[legId] || 0) > 60000) fetchRide();
   if(Date.now() - (S.wxTried[station] || 0) > 30*60000) fetchWeather();
   if(legId === "am" && Date.now() - (S.wxTried[LEGS.pm.from] || 0) > 30*60000) fetchWeather(LEGS.pm.from);
@@ -774,7 +785,7 @@ function chooseLeg(v){
   S.override = v; S.overrideHalf = halfKey(new Date());
   setLeg(v); paintLegPick(); render(); fetchTrains().then(render); fetchSchedule();
   if(!S.ride[v]) fetchRide();
-  if(!S.wx[L().from]) fetchWeather();
+  if(!S.wx[L().off]) fetchWeather();
 }
 $("legAm").onclick   = ()=> chooseLeg("am");
 $("legPm").onclick   = ()=> chooseLeg("pm");
