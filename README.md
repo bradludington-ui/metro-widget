@@ -1,7 +1,8 @@
 # Next Train — Blue Line commute board
 
 A small desk widget that watches WMATA's real-time Blue Line predictions and shows the next
-train, when it gets you to your stop, and the weather for the ride.
+train, when it gets you to your stop, any Blue Line disruptions, the federal operating status,
+and the weather for the ride.
 
 It covers both directions of the day, picked by the clock:
 
@@ -33,11 +34,32 @@ each train also shows when it gets you there: the card says "Arrives Crystal Cit
 ride time between the two stations (`/api/ride`, cached for a week), so a delay en route
 can make it a few minutes late. Where you get off is `off` in `LEGS` in `index.html`.
 
+### Disruptions
+
+When WMATA reports a Blue Line incident — a delay, single tracking, a station closure — an
+amber banner appears above the card with WMATA's own description and when it was last
+updated, one line per incident. It's checked every two minutes while the board is in view
+(`/api/incidents`, which reads WMATA's rail incidents and keeps the full list for a
+minute). With no incidents, or if the check fails for over ten minutes, the banner isn't
+shown.
+
+### Federal operating status
+
+When OPM's status for the Washington, DC, area is anything other than a plain **Open** —
+delayed arrival, unscheduled leave or telework, closed — it appears at the top of the
+banner, with the date it applies to and a link to OPM's page. On a normal day nothing
+shows. It comes from OPM's public status feed (`/api/opm`, free, no key), checked every 15
+minutes while the board is in view; an answer over two hours old isn't shown.
+
 ### Weather
 
 A strip under the card shows the forecast for the hour your train leaves — temperature,
 conditions and chance of rain — plus today's high and low, for where you're starting
-from (Franconia in the morning, Crystal City in the evening). It comes from
+from (Franconia in the morning, Crystal City in the evening).
+
+In the morning it also checks Crystal City between 3 and 8 PM, the window for the ride
+home. If rain or snow is 40% likely or more it adds a line such as "Rain likely around 5 PM
+going home (70%) — bring an umbrella" ("possible" from 40%, "likely" from 60%). It comes from
 [Open-Meteo](https://open-meteo.com/), which is free and needs no key or account, through
 `/api/weather` (cached for 30 minutes). If it can't be reached, the strip just doesn't
 show.
@@ -244,7 +266,7 @@ status line tells you whether it's a rate limit or a dead connection.
 | `worker.js` | Worker entry point: WMATA proxy (`/api/trains`, `/api/schedule`) |
 | `tests/` | Automated tests (`node --test`) |
 | `schedule.js` | WMATA's published timetable (`/api/schedule`), which fills the board past the live prediction horizon |
-| `extras.js` | Ride time between your stations (`/api/ride`) and the weather (`/api/weather`) |
+| `extras.js` | Ride time between your stations (`/api/ride`), the weather (`/api/weather`), Blue Line incidents (`/api/incidents`) and OPM's operating status (`/api/opm`) |
 | `manifest.webmanifest` | Makes it installable as a taskbar app |
 | `sw.js` | Service worker; required for installability, never caches train data |
 | `icon-192.png`, `icon-512.png` | App icons |

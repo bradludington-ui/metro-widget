@@ -2,7 +2,7 @@
 // else to the static assets (index.html, sw.js, icons).
 
 import { scheduledDepartures, scheduleDiagnose } from "./schedule.js";
-import { rideMinutes, forecast } from "./extras.js";
+import { rideMinutes, forecast, incidents, opmStatus } from "./extras.js";
 
 // WMATA's old shared demo key no longer works, so without a WMATA_KEY
 // secret there is nothing to call with. Say so plainly.
@@ -36,6 +36,13 @@ export default {
     }
     if (url.pathname === "/api/weather") {
       return weather(url);
+    }
+    if (url.pathname === "/api/incidents") {
+      return disruptions(url, env);
+    }
+    if (url.pathname === "/api/opm") {
+      try { return json(await opmStatus(), 200); }
+      catch (e) { return json({ error: String(e && e.message || e) }, 200); }
     }
     // Not an API route — let the static assets handle it.
     return env.ASSETS.fetch(request);
@@ -106,6 +113,16 @@ async function weather(url) {
   const station = (url.searchParams.get("station") || "").toUpperCase();
   if (!ALLOWED.has(station)) return json({ error: "station not allowed" }, 400);
   try { return json(await forecast(station), 200); }
+  catch (e) { return json({ error: String(e && e.message || e) }, 200); }
+}
+
+// Current WMATA incidents for one line (the board only asks about BL).
+const LINES = new Set(["BL", "OR", "SV", "RD", "YL", "GR"]);
+async function disruptions(url, env) {
+  const line = (url.searchParams.get("line") || "").toUpperCase();
+  if (!LINES.has(line)) return json({ error: "unknown line" }, 400);
+  if (!env.WMATA_KEY) return json({ error: NO_KEY, noKey: true }, 200);
+  try { return json({ line, incidents: await incidents(env, line) }, 200); }
   catch (e) { return json({ error: String(e && e.message || e) }, 200); }
 }
 

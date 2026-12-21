@@ -14,6 +14,7 @@
     --ring:#0B5CAD; --pill:#0076A8; --seg-on:#10151C; --seg-on-text:#FFFFFF;
     --calm:#0B5CAD; --idle:#4A5463;
     --ok:#1F9D55; --bad:#C0262D;
+    --warn-bg:#FFF1DB; --warn-text:#6B3D00; --warn-edge:#B45309;
     --tscale:1;
     color-scheme:light;
   }
@@ -22,6 +23,7 @@
       --bg:#0E1116; --surface:#1A1F27; --text:#EEF1F5; --muted:#A3ACB8; --line:#262C36;
       --ring:#5AA9E6; --seg-on:#EEF1F5; --seg-on-text:#10151C; --idle:#36404D;
       --ok:#3DDC84; --bad:#FF6B6B;
+      --warn-bg:#3A2A12; --warn-text:#FFD9A0; --warn-edge:#F0A23B;
       color-scheme:dark;
     }
   }
@@ -57,12 +59,21 @@
   .arrive{font-size:calc(14.5px * var(--tscale));font-weight:700}
   .arrive:empty{display:none}
 
+  .alerts{flex:0 0 auto;display:flex;flex-direction:column;gap:6px}
+  .alerts[hidden]{display:none}
+  .alerts p{background:var(--warn-bg);color:var(--warn-text);border-left:4px solid var(--warn-edge);
+    border-radius:12px;padding:9px 12px;font-size:calc(13.5px * var(--tscale));line-height:1.4}
+  .alerts p b{font-weight:700}
+  .alerts p span{display:block;font-size:12px;opacity:.8;margin-top:2px}
+  .alerts p a{color:inherit;font-weight:600}
   .wx{flex:0 0 auto;display:flex;align-items:center;gap:12px;padding:10px 14px;border-radius:16px;background:var(--surface)}
   .wx[hidden]{display:none}
   .wx .temp{font-size:calc(22px * var(--tscale));font-weight:800;font-variant-numeric:tabular-nums;white-space:nowrap}
   .wx .what{flex:1;min-width:0;display:flex;flex-direction:column;gap:1px}
   .wx .what b{font-size:calc(14px * var(--tscale));font-weight:600}
   .wx .what span{font-size:calc(12.5px * var(--tscale));color:var(--muted)}
+  .wx .what .home{color:var(--text);font-weight:700}
+  .wx .what .home:empty{display:none}
   .wx .rain{font-size:calc(13px * var(--tscale));font-weight:700;color:var(--ring);white-space:nowrap}
   #app.idle .hero{background:var(--idle)}
 
@@ -119,6 +130,8 @@
     <div class="chip"><span class="dot" id="dot" aria-hidden="true"></span><span id="statusline">Starting…</span></div>
   </header>
 
+  <section class="alerts" id="alerts" aria-label="Disruptions and operating status" role="status" hidden></section>
+
   <section class="hero" aria-label="Your train">
     <div class="lede" id="lede">NEXT TRAIN</div>
     <div class="big"><em id="count">—</em><small id="countunit"></small></div>
@@ -128,7 +141,7 @@
 
   <section class="wx" id="wx" aria-label="Today's weather" hidden>
     <span class="temp" id="wxTemp"></span>
-    <div class="what"><b id="wxNow"></b><span id="wxDay"></span></div>
+    <div class="what"><b id="wxNow"></b><span id="wxDay"></span><span class="home" id="wxHome"></span></div>
     <span class="rain" id="wxRain"></span>
   </section>
 
@@ -225,7 +238,11 @@ const S = {
   ride:{},            // leg id -> scheduled ride time in minutes, for arrival times
   rideTried:{},       // leg id -> when we last asked
   wx:{},              // station -> { data, at } from /api/weather
-  wxTried:{}          // station -> when we last asked
+  wxTried:{},         // station -> when we last asked
+  inc:null,           // { list, at } from /api/incidents
+  incTried:0,
+  opm:null,           // { data, at } from /api/opm
+  opmTried:0
 };
 const $ = id => document.getElementById(id);
 const app = $("app");
@@ -369,12 +386,32 @@ async function fetchRide(){
 }
 
 // Today's weather where this direction's train leaves from; every 30 minutes.
-async function fetchWeather(){
-  const station = L().from;
+// In the morning Crystal City's is fetched too, for the ride-home rain check.
+async function fetchWeather(station = L().from){
   S.wxTried[station] = Date.now();
   try{
     const j = await (await fetch("/api/weather?station=" + station, {cache:"no-store"})).json();
     if(!j.error && j.today) S.wx[station] = { data: j, at: Date.now() };
+  }catch(e){}
+}
+
+// Federal operating status for the DC area (open, delayed arrival, closed,
+// unscheduled telework); every 15 minutes while the board is in view.
+async function fetchOpm(){
+  S.opmTried = Date.now();
+  try{
+    const j = await (await fetch("/api/opm", {cache:"no-store"})).json();
+    if(!j.error && j.summary) S.opm = { data: j, at: Date.now() };
+  }catch(e){}
+}
+
+// WMATA's current Blue Line incidents (delays, single tracking, closures);
+// every two minutes while the board is in view.
+async function fetchIncidents(){
+  S.incTried = Date.now();
+  try{
+    const j = await (await fetch("/api/incidents?line=BL", {cache:"no-store"})).json();
+    if(Array.isArray(j.incidents)) S.inc = { list: j.incidents, at: Date.now() };
   }catch(e){}
 }
 
@@ -478,6 +515,7 @@ function render(){
   $("updated").textContent = feedNote;
 
   paintWeather(target ? target.epoch : Date.now());
+  paintAlerts();
 
   if(!target){
     $("arrive").textContent = "";
@@ -496,6 +534,28 @@ function render(){
   $("arrive").textContent = ride ? "Arrives " + leg.offName + " about " + fmtClock(new Date(target.epoch + ride*60000)) : "";
 }
 
+// Disruption banner: one line per Blue Line incident. Hidden when there are
+// none, and when the last good answer is over 10 minutes old, so a stale
+// warning doesn't linger.
+let alertsHtml = null;
+function paintAlerts(){
+  const list = S.inc && Date.now() - S.inc.at < 600000 ? S.inc.list : [];
+  // OPM only when it's anything other than a plain "Open", and only while the
+  // answer is under two hours old.
+  const o = S.opm && Date.now() - S.opm.at < 2*3600000 && !S.opm.data.normal ? S.opm.data : null;
+  const opmHtml = o ? "<p><b>OPM: " + esc(o.summary) + "</b>" +
+    (o.message ? " " + esc(o.message) : "") +
+    "<span>" + (o.appliesTo ? "Applies to " + esc(o.appliesTo) + " · " : "") +
+    '<a href="' + esc(o.url) + '" target="_blank" rel="noopener">Details</a></span></p>' : "";
+  const html = opmHtml + list.map(i => {
+    const t = /^\d{4}-\d\d-\d\dT\d\d:\d\d/.test(i.updated) ? new Date(i.updated) : null;
+    return "<p><b>" + esc(i.type) + ":</b> " + esc(i.text) +
+      (t && !isNaN(t) ? "<span>Updated " + fmtClock(t) + "</span>" : "") + "</p>";
+  }).join("");
+  if(html !== alertsHtml){ $("alerts").innerHTML = html; alertsHtml = html; }
+  $("alerts").hidden = !html;
+}
+
 // Weather strip: the hour your train leaves (or now), plus today's range.
 function paintWeather(at){
   const w = S.wx[L().from];
@@ -509,6 +569,27 @@ function paintWeather(at){
     (d.today.hi != null && d.today.lo != null ? ", " + d.today.hi + "° / " + d.today.lo + "°" : "");
   const rain = hour && hour.rain != null ? hour.rain : d.today.rain;
   $("wxRain").textContent = rain != null && rain >= 20 ? rain + "% rain" : "";
+  $("wxHome").textContent = L().id === "am" ? homeRain() : "";
+}
+
+// Morning only: rain or snow at Crystal City between 3 and 8 PM today, the
+// window for the ride home. Said only at 40% or more.
+function homeRain(){
+  const w = S.wx[LEGS.pm.from];
+  if(!w || Date.now() - w.at > 3*3600000) return "";
+  const today = new Date().toDateString();
+  const evening = (w.data.hours || []).filter(h => {
+    const t = new Date(h.at);
+    return t.toDateString() === today && t.getHours() >= 15 && t.getHours() < 20 && h.rain != null;
+  });
+  if(!evening.length) return "";
+  const top = evening.reduce((a, b) => (b.rain > a.rain ? b : a));
+  if(top.rain < 40) return "";
+  const snow = /snow/i.test(top.summary);
+  const odds = top.rain >= 60 ? "likely" : "possible";
+  const at = new Date(top.at).toLocaleTimeString([], {hour:"numeric"});
+  return (snow ? "Snow " : "Rain ") + odds + " around " + at + " going home (" + top.rain + "%)" +
+    (snow ? "." : " — bring an umbrella.");
 }
 
 /* ---------- loops ---------- */
@@ -528,6 +609,9 @@ setInterval(async ()=>{
   const legId = L().id, station = L().from;
   if(!S.ride[legId] && Date.now() - (S.rideTried[legId] || 0) > 60000) fetchRide();
   if(Date.now() - (S.wxTried[station] || 0) > 30*60000) fetchWeather();
+  if(legId === "am" && Date.now() - (S.wxTried[LEGS.pm.from] || 0) > 30*60000) fetchWeather(LEGS.pm.from);
+  if(Date.now() - S.incTried > 120000) fetchIncidents();
+  if(Date.now() - S.opmTried > 15*60000) fetchOpm();
   if(Date.now() - S.lastFetch < pollInterval() - 500) return;
   await fetchTrains();
 }, 1000);
@@ -537,7 +621,8 @@ setInterval(async ()=>{
 function startBoard(){
   setLeg(activeLegId(new Date()));   // settle AM/PM first, so the first replies aren't dropped as stale
   holdScreen();
-  fetchTrains(); fetchSchedule(); fetchRide(); fetchWeather();
+  fetchTrains(); fetchSchedule(); fetchRide(); fetchWeather(); fetchIncidents(); fetchOpm();
+  if(L().id === "am") fetchWeather(LEGS.pm.from);
   render();
 }
 // Some browsers only grant the screen wake lock after a tap.
