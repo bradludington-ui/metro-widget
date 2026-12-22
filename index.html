@@ -134,7 +134,9 @@
     border:1px solid var(--line);border-radius:8px;padding:7px 8px;font:600 14px/1 inherit;font-family:inherit;text-align:right}
   .field input[type=checkbox]{width:20px;height:20px;accent-color:var(--calm)}
   .hint{font-size:13px;color:var(--muted);line-height:1.5}
-  #closeGear,#changeTrip{width:100%;margin-top:12px}
+  #closeGear,#changeTrip,#shareTrip{width:100%;margin-top:12px}
+  #setupShared{margin-top:8px;font-weight:600;color:var(--text)}
+  #setupShared:empty{display:none}
 </style>
 </head>
 <body>
@@ -192,6 +194,7 @@
     <div class="field"><label for="poll">Fastest refresh (sec)</label><input type="number" id="poll" min="10" max="120"></div>
     <div class="field"><label for="opmOn">Show federal operating status (OPM)</label><input type="checkbox" id="opmOn"></div>
     <button id="changeTrip">Change my stations</button>
+    <button id="shareTrip">Share my commute</button>
     <button class="primary" id="closeGear">Save and close</button>
     <p class="hint" style="margin-top:14px">Arrival times use WMATA's scheduled ride time, so delays can shift them. Weather data by <a href="https://open-meteo.com/" target="_blank" rel="noopener" style="color:inherit">Open-Meteo.com</a>.</p>
   </div>
@@ -199,6 +202,7 @@
   <div id="setup" class="panel" role="dialog" aria-labelledby="setupTitle">
     <h2 id="setupTitle">Your commute</h2>
     <p class="hint">Pick your line, then where you start and finish each way. It's saved on this device only, and you can change it any time in ⚙.</p>
+    <p class="hint" id="setupShared"></p>
     <h3>Line</h3>
     <div class="lines" id="setupLines" role="group" aria-label="Line"></div>
     <h3>Morning</h3>
@@ -896,9 +900,11 @@ function readSetup(){
   draft.pm = $("pmSame").checked ? { from: draft.am.to, to: draft.am.from }
                                  : { from: $("pmFrom").value, to: $("pmTo").value };
 }
-function openSetup(first){
+function openSetup(first, preset){
   try{ localStorage.setItem(SEEN_KEY, "1"); }catch(e){}
-  draft = JSON.parse(JSON.stringify(TRIP || DEFAULT_TRIP));
+  draft = JSON.parse(JSON.stringify(preset || TRIP || DEFAULT_TRIP));
+  $("setupShared").textContent = preset ? "Someone shared their commute with you — check the stations, then tap " +
+    (first ? "Start" : "Save") + "." : "";
   $("setupCancel").hidden = !!first;
   $("setupSave").textContent = first ? "Start" : "Save";
   paintSetup();
@@ -916,7 +922,44 @@ $("pmSame").onchange = () => {
   $("pmPick").hidden = $("pmSame").checked;
   if(!$("pmSame").checked){ $("pmFrom").value = draft.am.to; $("pmTo").value = draft.am.from; }
 };
-$("setupCancel").onclick = () => $("setup").classList.remove("open");
+$("setupCancel").onclick = () => {
+  $("setup").classList.remove("open");
+  // Cancelling a shared link before the board had started: start on the
+  // rider's own trip as usual.
+  if(!S.started && TRIP && NET && buildLegs()) startBoard();
+};
+
+/* ---------- share links ---------- */
+// ?line=BL&from=J03&to=C09 opens setup with that commute filled in (the
+// evening is the reverse unless pmFrom/pmTo say otherwise). Nothing is saved
+// until the rider taps Start or Save, and the link never replaces a trip
+// without asking.
+function sharedTrip(){
+  const q = new URLSearchParams(location.search);
+  const up = k => (q.get(k) || "").toUpperCase();
+  const line = up("line"), from = up("from"), to = up("to");
+  if(!/^[A-Z]{2}$/.test(line) || !CODE_RE.test(from) || !CODE_RE.test(to) || from === to) return null;
+  const pmFrom = up("pmFrom") || to, pmTo = up("pmTo") || from;
+  if(!CODE_RE.test(pmFrom) || !CODE_RE.test(pmTo) || pmFrom === pmTo) return null;
+  return { line, am:{ from, to }, pm:{ from: pmFrom, to: pmTo } };
+}
+function shareLink(){
+  const q = new URLSearchParams({ line: TRIP.line, from: TRIP.am.from, to: TRIP.am.to });
+  if(TRIP.pm.from !== TRIP.am.to || TRIP.pm.to !== TRIP.am.from){ q.set("pmFrom", TRIP.pm.from); q.set("pmTo", TRIP.pm.to); }
+  return location.origin + location.pathname + "?" + q;
+}
+$("shareTrip").onclick = async () => {
+  if(!TRIP) return;
+  const url = shareLink(), b = $("shareTrip");
+  const said = t => { b.textContent = t; setTimeout(() => { b.textContent = "Share my commute"; }, 2500); };
+  try{
+    if(navigator.share){ await navigator.share({ title: "Next Train", text: "My Metro commute board", url }); return; }
+    await navigator.clipboard.writeText(url); said("Link copied");
+  }catch(e){
+    if(e && e.name === "AbortError") return;          // the share sheet was closed
+    window.prompt("Copy this link:", url);
+  }
+};
 $("setupSave").onclick = () => {
   if(!NET) return;
   readSetup();
@@ -942,8 +985,13 @@ function applyLineColor(){
 // Either way the station list is refreshed in the background.
 async function boot(){
   TRIP = loadTrip();
+  const shared = sharedTrip();
+  // Take the commute out of the address, so a reload or a bookmark doesn't
+  // keep offering it.
+  if(shared){ try{ history.replaceState(null, "", location.pathname); }catch(e){} }
   NET = loadNetCache();
   if(TRIP && NET && buildLegs()) startBoard();
+  if(shared) openSetup(!TRIP, shared);
   else if(!TRIP) openSetup(true);
   if(NET && Date.now() - (NET.at || 0) < 86400000 && S.started) return;
   let err = await fetchNet();

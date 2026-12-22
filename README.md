@@ -248,6 +248,10 @@ The free [Microsoft PowerToys](https://github.com/microsoft/PowerToys) "Always o
 
 ## 4. Using it
 
+- **Share your commute:** ⚙ → **Share my commute** copies a link (or opens the share
+  sheet on a phone) like `…/?line=BL&from=J03&to=C09`. Opening it fills in setup with that
+  commute; nothing is saved until the person taps Start, and someone who already has a
+  commute is asked before theirs is replaced.
 - After the one-time setup it starts on its own. Open the page (or launch the installed app)
   and it begins watching trains.
 - It tracks trains whenever it's open — mornings show **AM**, afternoons and evenings show
@@ -295,7 +299,7 @@ is public by design. Note it counts opens of the board, not how long it stays op
 | `index.html` | The entire widget — UI and logic, no dependencies |
 | `worker.js` | Worker entry point: WMATA proxy (`/api/trains`, `/api/schedule`, `/api/stations`, ...) |
 | `stations.js` | WMATA's station list — each line's stations in order, with locations (`/api/stations`), kept for a week |
-| `tests/` | Automated tests (`node --test`) |
+| `tests/` | Automated tests (`node --test`); `tests/browser/` has the browser tests |
 | `schedule.js` | WMATA's published timetable (`/api/schedule`), which fills the board past the live prediction horizon |
 | `extras.js` | Ride time between your stations (`/api/ride`), the weather (`/api/weather`), incidents on a line (`/api/incidents`) and OPM's operating status (`/api/opm`) |
 | `manifest.webmanifest` | Makes it installable as a taskbar app |
@@ -315,9 +319,23 @@ WMATA failures are explained, made-up station codes are refused, the station lis
 in line order and cached, the timetable keeps only trips that reach your stop, and it is
 fetched past Cloudflare's shared cache and stored per key.
 
-GitHub runs the same command on every pull request and push to `main`
-(`.github/workflows/test.yml`), alongside Cloudflare's build check. The board's own page
-logic (AM/PM switching, rendering) isn't covered — that needs a browser.
+### Browser tests
+
+The board itself is tested in a real browser (Chromium, via Playwright) in
+`tests/browser/`, with every `/api/` call faked: setup and shared commutes, which trains
+count, trains ending short, alerts and dismissing them, OPM, weather and the umbrella
+line, duplicate trains, and that a blocked analytics script changes nothing. They have
+their own `package.json`, so the Worker build never installs a browser:
+
+```
+cd tests/browser
+npm ci
+npx playwright install chromium
+npm test
+```
+
+GitHub runs both sets on every pull request and push to `main`
+(`.github/workflows/test.yml`), alongside Cloudflare's build check.
 
 ## Stations and the server
 
