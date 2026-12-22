@@ -2,6 +2,7 @@
   "name": "Next Train",
   "short_name": "Next Train",
   "description": "Metrorail departures for your morning and evening commute, with arrival times and the day's weather.",
+  "id": "./index.html",
   "start_url": "./index.html",
   "scope": "./",
   "display": "standalone",

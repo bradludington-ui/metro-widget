@@ -1,0 +1,13 @@
+{
+  "name": "next-train-browser-tests",
+  "private": true,
+  "description": "Browser tests for the board. Kept in their own folder so the Worker build never installs a browser.",
+  "scripts": {
+    "test": "node --test *.check.mjs"
+  },
+  "devDependencies": {
+    "jsqr": "1.4.0",
+    "playwright": "1.65.1",
+    "pngjs": "7.0.0"
+  }
+}

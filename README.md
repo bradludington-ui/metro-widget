@@ -248,6 +248,18 @@ The free [Microsoft PowerToys](https://github.com/microsoft/PowerToys) "Always o
 
 ## 4. Using it
 
+- **Share your commute:** ⚙ → **Share my commute** shows a QR code to scan with a phone's
+  camera, the link itself (`…/?line=BL&from=J03&to=C09`), and Copy / Share buttons. The QR
+  code is drawn on the device by the bundled `qrcode.js` (MIT, Kazuhiko Arase), so the
+  link never goes to another service. Opening it fills in setup with that
+  commute; nothing is saved until the person taps Start, and someone who already has a
+  commute is asked before theirs is replaced.
+- **Install as an app:** once the board is running, a card offers to install it. Android
+  and desktop Chrome/Edge get an **Install** button; iPhone and iPad get the steps (Safari →
+  Share → Add to Home Screen), since Safari has no install button for pages to use. ×
+  puts the card away; ⚙ → **Install as an app** brings it back. It never shows inside the
+  installed app. On iPhone, the Home Screen app keeps its own storage, so stations are
+  picked once more there.
 - After the one-time setup it starts on its own. Open the page (or launch the installed app)
   and it begins watching trains.
 - It tracks trains whenever it's open — mornings show **AM**, afternoons and evenings show
@@ -295,11 +307,12 @@ is public by design. Note it counts opens of the board, not how long it stays op
 | `index.html` | The entire widget — UI and logic, no dependencies |
 | `worker.js` | Worker entry point: WMATA proxy (`/api/trains`, `/api/schedule`, `/api/stations`, ...) |
 | `stations.js` | WMATA's station list — each line's stations in order, with locations (`/api/stations`), kept for a week |
-| `tests/` | Automated tests (`node --test`) |
+| `tests/` | Automated tests (`node --test`); `tests/browser/` has the browser tests |
 | `schedule.js` | WMATA's published timetable (`/api/schedule`), which fills the board past the live prediction horizon |
 | `extras.js` | Ride time between your stations (`/api/ride`), the weather (`/api/weather`), incidents on a line (`/api/incidents`) and OPM's operating status (`/api/opm`) |
 | `manifest.webmanifest` | Makes it installable as a taskbar app |
 | `sw.js` | Service worker; required for installability, never caches train data |
+| `qrcode.js` | QR code generator for the share screen (qrcode-generator 1.4.4, MIT), loaded only when that screen opens |
 | `icon-192.png`, `icon-512.png` | App icons |
 
 ## Tests
@@ -315,9 +328,23 @@ WMATA failures are explained, made-up station codes are refused, the station lis
 in line order and cached, the timetable keeps only trips that reach your stop, and it is
 fetched past Cloudflare's shared cache and stored per key.
 
-GitHub runs the same command on every pull request and push to `main`
-(`.github/workflows/test.yml`), alongside Cloudflare's build check. The board's own page
-logic (AM/PM switching, rendering) isn't covered — that needs a browser.
+### Browser tests
+
+The board itself is tested in a real browser (Chromium, via Playwright) in
+`tests/browser/`, with every `/api/` call faked: setup and shared commutes, which trains
+count, trains ending short, alerts and dismissing them, OPM, weather and the umbrella
+line, duplicate trains, and that a blocked analytics script changes nothing. They have
+their own `package.json`, so the Worker build never installs a browser:
+
+```
+cd tests/browser
+npm ci
+npx playwright install chromium
+npm test
+```
+
+GitHub runs both sets on every pull request and push to `main`
+(`.github/workflows/test.yml`), alongside Cloudflare's build check.
 
 ## Stations and the server
 
