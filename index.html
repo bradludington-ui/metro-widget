@@ -964,5 +964,9 @@ if("serviceWorker" in navigator){ navigator.serviceWorker.register("sw.js").catc
 function applyScale(){ app.style.setProperty("--tscale", String(CFG.textSize||1)); }
 applyScale(); boot();
 </script>
+<!-- Cloudflare Web Analytics: page views, visitors, devices and countries.
+     No cookies and no per-person tracking; nothing about your stations or
+     settings is sent. The token is public by design. -->
+<script type="module" src="https://static.cloudflareinsights.com/beacon.min.js" data-cf-beacon='{"token": "8df38d524af64eda801732d2729b9008"}'></script>
 </body>
 </html>

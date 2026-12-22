@@ -268,6 +268,16 @@ status line tells you whether it's a rate limit or a dead connection.
 
 ---
 
+## Usage numbers
+
+The page loads [Cloudflare Web Analytics](https://developers.cloudflare.com/web-analytics/),
+which counts page views and visitors by day, device and country — no cookies and no
+per-person tracking, and nothing about anyone's stations or settings. See it in the
+Cloudflare dashboard under **Analytics & Logs → Web Analytics**. The token in `index.html`
+is public by design. Note it counts opens of the board, not how long it stays open.
+
+---
+
 ## Things that may bite you on a government machine
 
 - **The proxy may block `*.workers.dev` or `api.wmata.com`.** Test the `/api/trains` URL in a
