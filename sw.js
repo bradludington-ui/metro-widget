@@ -1,7 +1,7 @@
 // Minimal service worker. It makes the app installable (so Edge/Chrome
 // offer "Install this site as an app" -> pin to taskbar). The train feed is
 // never cached.
-const CACHE = "next-train-v5";
+const CACHE = "next-train-v6";
 const SHELL = ["./", "./index.html", "./manifest.webmanifest"];
 
 self.addEventListener("install", e => {

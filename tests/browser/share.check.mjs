@@ -3,6 +3,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { startServer, launch, newContext } from './helpers.mjs';
+import jsQR from 'jsqr';
+import { PNG } from 'pngjs';
+// Read a QR code from a screenshot, as a phone camera would.
+const readQr = buf => { const png = PNG.sync.read(buf); const q = jsQR(new Uint8ClampedArray(png.data), png.width, png.height); return q && q.data; };
 const srv = await startServer();
 const b = await launch();
 const T0 = new Date('2026-12-21T08:00:00').getTime();
@@ -63,17 +67,30 @@ v = await r.view();
 check('reloading afterwards doesn\'t offer the link again', !v.setup && v.route === 'Franconia → Crystal City', v);
 await r.ctx.close();
 
-// 3. The Share button.
+// 3. The share screen: QR code, link, Copy.
 r = await open('', { trip: MINE });
-await r.p.click('#gearBtn'); await r.p.click('#shareTrip'); await new Promise(x => setTimeout(x, 100));
-let copied = await r.p.evaluate(() => [window.__copied, shareTrip.textContent]);
-check('Share my commute copies a link for a reverse trip', copied[0] === srv.base + '/index.html?line=BL&from=J03&to=C09' && copied[1] === 'Link copied', copied);
+await r.p.click('#gearBtn'); await r.p.click('#shareTrip');
+await r.p.waitForSelector('#shareQr svg');
+const link = srv.base + '/index.html?line=BL&from=J03&to=C09';
+let sv = await r.p.evaluate(() => ({ open: sharePanel.classList.contains('open'), url: shareUrl.textContent, what: shareWhat.textContent,
+  sendHidden: shareSend.hidden, settings: settings.classList.contains('open') }));
+check('Share my commute opens the share screen with the link and what it is', sv.open && !sv.settings && sv.url === link &&
+  sv.what === 'Blue Line · Franconia → Crystal City and back' && sv.sendHidden, sv);
+const scanned = readQr(await r.p.locator('#shareQr').screenshot());
+check('the QR code scans to exactly that link', scanned === link, scanned);
+await r.p.click('#shareCopy'); await new Promise(x => setTimeout(x, 100));
+let copied = await r.p.evaluate(() => [window.__copied, shareCopy.textContent]);
+check('Copy link copies it', copied[0] === link && copied[1] === 'Link copied', copied);
+await r.p.click('#shareDone');
+check('Done closes the share screen', !(await r.p.evaluate(() => sharePanel.classList.contains('open'))), '');
 await r.ctx.close();
 const CUSTOM = { line:'BL', am:{from:'J03',to:'C09'}, pm:{from:'C05',to:'C13'} };
 r = await open('', { trip: CUSTOM });
-await r.p.click('#gearBtn'); await r.p.click('#shareTrip'); await new Promise(x => setTimeout(x, 100));
-copied = await r.p.evaluate(() => window.__copied);
-check('a different evening trip is included in the link', copied === srv.base + '/index.html?line=BL&from=J03&to=C09&pmFrom=C05&pmTo=C13', copied);
+await r.p.click('#gearBtn'); await r.p.click('#shareTrip'); await r.p.waitForSelector('#shareQr svg');
+sv = await r.p.evaluate(() => ({ url: shareUrl.textContent, what: shareWhat.textContent }));
+const customLink = srv.base + '/index.html?line=BL&from=J03&to=C09&pmFrom=C05&pmTo=C13';
+check('a different evening trip is included in the link and the QR code', sv.url === customLink &&
+  sv.what === 'Blue Line · Franconia → Crystal City · evening Rosslyn → King St' && readQr(await r.p.locator('#shareQr').screenshot()) === customLink, sv);
 await r.ctx.close();
 r = await open('?line=BL&from=J03&to=C09&pmFrom=C05&pmTo=C13');
 v = await r.view();

@@ -248,10 +248,18 @@ The free [Microsoft PowerToys](https://github.com/microsoft/PowerToys) "Always o
 
 ## 4. Using it
 
-- **Share your commute:** ⚙ → **Share my commute** copies a link (or opens the share
-  sheet on a phone) like `…/?line=BL&from=J03&to=C09`. Opening it fills in setup with that
+- **Share your commute:** ⚙ → **Share my commute** shows a QR code to scan with a phone's
+  camera, the link itself (`…/?line=BL&from=J03&to=C09`), and Copy / Share buttons. The QR
+  code is drawn on the device by the bundled `qrcode.js` (MIT, Kazuhiko Arase), so the
+  link never goes to another service. Opening it fills in setup with that
   commute; nothing is saved until the person taps Start, and someone who already has a
   commute is asked before theirs is replaced.
+- **Install as an app:** once the board is running, a card offers to install it. Android
+  and desktop Chrome/Edge get an **Install** button; iPhone and iPad get the steps (Safari →
+  Share → Add to Home Screen), since Safari has no install button for pages to use. ×
+  puts the card away; ⚙ → **Install as an app** brings it back. It never shows inside the
+  installed app. On iPhone, the Home Screen app keeps its own storage, so stations are
+  picked once more there.
 - After the one-time setup it starts on its own. Open the page (or launch the installed app)
   and it begins watching trains.
 - It tracks trains whenever it's open — mornings show **AM**, afternoons and evenings show
@@ -304,6 +312,7 @@ is public by design. Note it counts opens of the board, not how long it stays op
 | `extras.js` | Ride time between your stations (`/api/ride`), the weather (`/api/weather`), incidents on a line (`/api/incidents`) and OPM's operating status (`/api/opm`) |
 | `manifest.webmanifest` | Makes it installable as a taskbar app |
 | `sw.js` | Service worker; required for installability, never caches train data |
+| `qrcode.js` | QR code generator for the share screen (qrcode-generator 1.4.4, MIT), loaded only when that screen opens |
 | `icon-192.png`, `icon-512.png` | App icons |
 
 ## Tests

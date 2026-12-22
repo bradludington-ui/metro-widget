@@ -5,6 +5,10 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Next Train</title>
 <link rel="manifest" href="manifest.webmanifest">
+<!-- iPhone and iPad: icon and name when added to the Home Screen. -->
+<link rel="apple-touch-icon" href="icon-192.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Next Train">
 <meta name="theme-color" media="(prefers-color-scheme: light)" content="#F2F4F7">
 <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0E1116">
 <style>
@@ -134,8 +138,22 @@
     border:1px solid var(--line);border-radius:8px;padding:7px 8px;font:600 14px/1 inherit;font-family:inherit;text-align:right}
   .field input[type=checkbox]{width:20px;height:20px;accent-color:var(--calm)}
   .hint{font-size:13px;color:var(--muted);line-height:1.5}
-  #closeGear,#changeTrip,#shareTrip{width:100%;margin-top:12px}
+  #closeGear,#changeTrip,#shareTrip,#installAgain{width:100%;margin-top:12px}
   #setupShared{margin-top:8px;font-weight:600;color:var(--text)}
+  /* Share screen: the QR is always dark on white, so any phone camera reads it. */
+  #sharePanel .qr{background:#FFFFFF;border-radius:16px;padding:12px;margin:16px auto 10px;width:min(280px,78%);aspect-ratio:1}
+  #sharePanel .qr svg{width:100%;height:100%;display:block}
+  #sharePanel .qr:empty{display:none}
+  #shareUrl{font-size:12px;color:var(--muted);word-break:break-all;text-align:center;margin-bottom:4px}
+  #shareWhat{display:block;color:var(--text);font-weight:700;margin-top:4px}
+  #shareDone{width:100%;margin-top:8px}
+  /* Install card on the board. */
+  .install{flex:0 0 auto;display:flex;align-items:center;gap:10px;padding:10px 8px 10px 14px;border-radius:16px;background:var(--surface)}
+  .install[hidden]{display:none}
+  .install div{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+  .install b{font-size:calc(14px * var(--tscale))}
+  .install span{font-size:calc(12.5px * var(--tscale));color:var(--muted);line-height:1.4}
+  .install .x{width:40px;min-height:40px;padding:0;background:none;font-size:20px;color:var(--muted)}
   #setupShared:empty{display:none}
 </style>
 </head>
@@ -148,6 +166,12 @@
     </div>
     <div class="chip"><span class="dot" id="dot" aria-hidden="true"></span><span id="statusline">Starting…</span></div>
   </header>
+
+  <section class="install" id="install" aria-label="Install the app" hidden>
+    <div><b>Install Next Train</b><span id="installHow">Opens like an app from your home screen.</span></div>
+    <button class="primary" id="installBtn">Install</button>
+    <button class="x" id="installX" aria-label="Not now">×</button>
+  </section>
 
   <section class="alerts" id="alerts" aria-label="Disruptions and operating status" role="status" hidden></section>
 
@@ -195,8 +219,22 @@
     <div class="field"><label for="opmOn">Show federal operating status (OPM)</label><input type="checkbox" id="opmOn"></div>
     <button id="changeTrip">Change my stations</button>
     <button id="shareTrip">Share my commute</button>
+    <button id="installAgain" hidden>Install as an app</button>
     <button class="primary" id="closeGear">Save and close</button>
     <p class="hint" style="margin-top:14px">Arrival times use WMATA's scheduled ride time, so delays can shift them. Weather data by <a href="https://open-meteo.com/" target="_blank" rel="noopener" style="color:inherit">Open-Meteo.com</a>.</p>
+  </div>
+
+  <div id="sharePanel" class="panel" role="dialog" aria-labelledby="shareTitle">
+    <h2 id="shareTitle">Share your commute</h2>
+    <p class="hint">Scan with a phone's camera to open Next Train with these stations filled in, then install it from there.<span id="shareWhat"></span></p>
+    <div class="qr" id="shareQr" role="img" aria-label="QR code for the link below"></div>
+    <p id="shareUrl"></p>
+    <p class="hint err" id="shareErr"></p>
+    <div class="btnrow">
+      <button id="shareCopy">Copy link</button>
+      <button class="primary" id="shareSend">Share…</button>
+    </div>
+    <button id="shareDone">Done</button>
   </div>
 
   <div id="setup" class="panel" role="dialog" aria-labelledby="setupTitle">
@@ -812,6 +850,7 @@ function startBoard(){
   S.ride = {}; S.rideTried = {}; S.inc = null;
   setLeg(activeLegId(new Date()));   // settle AM/PM first, so the first replies aren't dropped as stale
   applyLineColor();
+  paintInstall();
   holdScreen();
   fetchTrains(); fetchSchedule(); fetchRide(); fetchWeather(); fetchIncidents(); fetchOpm();
   if(L().id === "am") fetchWeather(LEGS.pm.from);
@@ -948,17 +987,85 @@ function shareLink(){
   if(TRIP.pm.from !== TRIP.am.to || TRIP.pm.to !== TRIP.am.from){ q.set("pmFrom", TRIP.pm.from); q.set("pmTo", TRIP.pm.to); }
   return location.origin + location.pathname + "?" + q;
 }
+// The share screen: a QR code of the link (drawn on the phone by the bundled
+// qrcode.js, loaded the first time it's needed), the link itself, and
+// Copy / Share buttons.
+let qrLib = null;
+function loadQr(){
+  if(window.qrcode) return Promise.resolve(window.qrcode);
+  if(!qrLib) qrLib = new Promise((ok, fail) => {
+    const sc = document.createElement("script");
+    sc.src = "qrcode.js";
+    sc.onload = () => window.qrcode ? ok(window.qrcode) : fail(new Error("no qrcode"));
+    sc.onerror = () => { qrLib = null; fail(new Error("couldn't load qrcode.js")); };
+    document.head.appendChild(sc);
+  });
+  return qrLib;
+}
 $("shareTrip").onclick = async () => {
-  if(!TRIP) return;
-  const url = shareLink(), b = $("shareTrip");
-  const said = t => { b.textContent = t; setTimeout(() => { b.textContent = "Share my commute"; }, 2500); };
+  if(!TRIP || !LEGS.am) return;
+  const url = shareLink();
+  $("settings").classList.remove("open");
+  $("shareUrl").textContent = url;
+  $("shareWhat").textContent = lineName(TRIP.line) + " Line · " + LEGS.am.route +
+    (LEGS.pm.from === LEGS.am.off && LEGS.pm.off === LEGS.am.from ? " and back" : " · evening " + LEGS.pm.route);
+  $("shareErr").textContent = "";
+  $("shareSend").hidden = !navigator.share;
+  $("shareQr").innerHTML = "";
+  $("sharePanel").classList.add("open");
   try{
-    if(navigator.share){ await navigator.share({ title: "Next Train", text: "My Metro commute board", url }); return; }
-    await navigator.clipboard.writeText(url); said("Link copied");
-  }catch(e){
-    if(e && e.name === "AbortError") return;          // the share sheet was closed
-    window.prompt("Copy this link:", url);
-  }
+    const qr = (await loadQr())(0, "M");
+    qr.addData(url); qr.make();
+    $("shareQr").innerHTML = qr.createSvgTag({ cellSize: 4, margin: 2, scalable: true });
+  }catch(e){ $("shareErr").textContent = "Couldn't draw the QR code — send the link instead."; }
+};
+$("shareCopy").onclick = async () => {
+  const url = $("shareUrl").textContent, b = $("shareCopy");
+  try{ await navigator.clipboard.writeText(url); b.textContent = "Link copied"; }
+  catch(e){ window.prompt("Copy this link:", url); }
+  setTimeout(() => { b.textContent = "Copy link"; }, 2500);
+};
+$("shareSend").onclick = async () => {
+  try{ await navigator.share({ title: "Next Train", text: "My Metro commute board", url: $("shareUrl").textContent }); }
+  catch(e){ /* closed the share sheet */ }
+};
+$("shareDone").onclick = () => $("sharePanel").classList.remove("open");
+
+/* ---------- install as an app ---------- */
+// Android and desktop Chrome/Edge offer an install prompt the page can
+// trigger; iPhone and iPad don't, so they get the Add to Home Screen steps.
+// Shown once the board is running, never inside the installed app, and
+// "×" puts it away for good (⚙ → Install as an app brings it back).
+const INSTALL_KEY = "metro-widget-install-dismissed";
+let installEvt = null;
+const isStandalone = () => (window.matchMedia && matchMedia("(display-mode: standalone)").matches) || navigator.standalone === true;
+const isIOS = () => /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+function installDismissed(){ try{ return localStorage.getItem(INSTALL_KEY) === "1"; }catch(e){ return false; } }
+function canInstall(){ return !isStandalone() && (!!installEvt || isIOS()); }
+function paintInstall(){
+  const ios = !installEvt && isIOS();
+  $("installBtn").hidden = ios;
+  $("installHow").textContent = ios
+    ? "In Safari, tap Share, then “Add to Home Screen”. You'll pick your stations once more in the app."
+    : "Opens like an app from your home screen.";
+  $("install").hidden = !(S.started && canInstall() && !installDismissed());
+  $("installAgain").hidden = !canInstall();
+}
+window.addEventListener("beforeinstallprompt", e => { e.preventDefault(); installEvt = e; paintInstall(); });
+window.addEventListener("appinstalled", () => { installEvt = null; try{ localStorage.setItem(INSTALL_KEY, "1"); }catch(e){} paintInstall(); });
+$("installBtn").onclick = async () => {
+  if(!installEvt) return;
+  const e = installEvt;
+  e.prompt();
+  try{ await e.userChoice; }catch(err){}
+  installEvt = null;                 // the prompt can only be used once
+  paintInstall();
+};
+$("installX").onclick = () => { try{ localStorage.setItem(INSTALL_KEY, "1"); }catch(e){} paintInstall(); };
+$("installAgain").onclick = () => {
+  try{ localStorage.removeItem(INSTALL_KEY); }catch(e){}
+  $("settings").classList.remove("open");
+  paintInstall();
 };
 $("setupSave").onclick = () => {
   if(!NET) return;
